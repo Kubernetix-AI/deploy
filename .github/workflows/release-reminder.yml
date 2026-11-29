@@ -1,0 +1,45 @@
+# Release reminder: every Monday, tells a repository admin what is waiting to
+# be released and how to publish it, in one issue labelled "release-reminder".
+# It opens the issue when there are commits on main since the newest release,
+# or a kx release newer than the one the Action pins, and CI passed on main;
+# updates it while it is open; and closes it once nothing is waiting.
+# "URGENT:" in the title means a commit since the release mentions a security
+# fix.
+#
+# It never creates a tag or a release: a repository admin runs
+# scripts/publish-action.sh, as in docs/RELEASING.md. See
+# scripts/release-reminder.sh.
+name: Release reminder
+
+on:
+  schedule:
+    - cron: "7 9 * * 1" # Mondays, 09:07 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs at once could both open an issue.
+concurrency:
+  group: release-reminder
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    name: Open, update or close the release reminder
+    if: github.repository == 'Kubernetix-AI/deploy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # main, its tags and commits
+      issues: write # open, update or close the reminder issue
+      actions: read # the CI runs on main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # main's history and every tag
+          persist-credentials: false
+
+      - name: Open, update or close the release reminder
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-reminder.sh

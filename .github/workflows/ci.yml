@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # To run CI on main by hand: a merge that GitHub Actions makes (Dependabot's
+  # auto-merge) doesn't start the push run. The release reminder says when.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -52,6 +55,8 @@ jobs:
         run: tests/injection.test.sh
       - name: publish-action.sh
         run: tests/publish-action.test.sh
+      - name: release-reminder.sh
+        run: tests/release-reminder.test.sh
 
   pinned:
     name: Install every pinned kx (${{ matrix.runner }})
