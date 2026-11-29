@@ -83,6 +83,27 @@ the new version is the newest stable release of that major.
 a checksums file for a kx version that isn't released. The only other change ever made to
 `checksums/` is deleting a file to withdraw a version (below).
 
+## Release reminder and Dependabot
+
+Every Monday the [Release reminder](../.github/workflows/release-reminder.yml) workflow opens an
+issue labelled `release-reminder`, "Release deploy 1.2.3", when there are commits on `main`
+since the newest release, or kx has a release newer than the one the Action pins, and CI passed
+on `main`. It suggests a version using the rules in [Versions](#versions), lists the commits
+and shows the `publish-action.sh` commands above. It updates the issue while it is open and
+closes it once nothing is waiting. "URGENT:" in the title means a commit since the release
+mentions a security fix (GHSA-, CVE-, "security"). The workflow never tags or releases
+anything, and its version is a guess: check it against [Versions](#versions).
+
+Dependabot's patch and minor updates are merged automatically once CI passes
+([dependabot-auto-merge.yml](../.github/workflows/dependabot-auto-merge.yml)); major updates
+wait for a person. GitHub doesn't start workflows for a merge that GitHub Actions makes, so
+after one, CI hasn't run on `main`'s newest commit. Run it before releasing (the reminder says
+when):
+
+```sh
+gh workflow run ci.yml --repo Kubernetix-AI/deploy --ref main
+```
+
 ## Moving the major tag
 
 The script moves `vX` for you. To move it by hand (only for a rollback):
