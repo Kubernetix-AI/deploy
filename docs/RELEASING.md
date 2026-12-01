@@ -30,13 +30,14 @@ requirement):
 
 ## The e2e gate
 
-The [E2E workflow](../.github/workflows/e2e.yml) deploys the app `kx-ci-e2e` (organization
-`e2e-gi42`) with this Action on the real Kubernetix, and checks the Action's outputs (`url`,
-`deployment-id`, `version`, `image`) and that the URL answers 200 with what was deployed. It
-runs on every push to `main`, on pull requests from this repository's own branches (not forks
-or Dependabot, which get no secrets), and by hand. It uses the same token and variables as the
-kx repository's e2e (`KX_E2E_TOKEN`, `KX_E2E_APP`, `KX_E2E_ORG`); the kx repository's
-`docs/RELEASING.md`, "The e2e token", says how a person rotates the token.
+The [E2E workflow](../.github/workflows/e2e.yml) deploys the app `kx-ci-e2e-action`
+(organization `e2e-gi42`; the variables `KX_E2E_APP` and `KX_E2E_ORG`) with this Action on the
+real Kubernetix, and checks the Action's outputs (`url`, `deployment-id`, `version`, `image`)
+and that the URL answers 200 with what was deployed. It runs on every push to `main`, on pull
+requests from this repository's own branches (not forks or Dependabot, which get no secrets),
+and by hand. The secret `KX_E2E_TOKEN` is an API token limited to that app; each run shows when
+it ends and warns from 14 days before. The kx repository's `docs/RELEASING.md`, "The e2e
+tokens", says how a person rotates it.
 
 The Action deploys two ways, and each needs a workflow run of its own: kx gives every deploy in
 one GitHub Actions run the same idempotency key (a second deploy only reports the first), and
@@ -52,8 +53,8 @@ both pass:
 Neither changes the app's variables or replicas; each run ends by showing what's live. The
 runs wait for each other in the concurrency group `kx-e2e-platform`. GitHub keeps one run
 waiting and cancels an older waiting one; the E2E job starts a cancelled run again. The kx
-repository's e2e uses the same group name, but groups are per repository, so a kx run and an
-Action run can overlap on the app; re-run the one that failed.
+repository's e2e deploys an app of its own, `kx-ci-e2e`, so the two never share one. Both
+count against `e2e-gi42`'s 50 deploys a day; an Action e2e deploys twice.
 
 To run it by hand: `gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main`. With
 `-f action-ref=v1.2.0` it is the **post-publish smoke**: the two runs deploy with the published

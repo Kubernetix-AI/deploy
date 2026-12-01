@@ -77,18 +77,17 @@ jobs:
         run: scripts/e2e-dispatch.sh
 
   deploy:
-    name: Deploy with the Action (${{ inputs.path }} path)
+    name: Deploy with the Action
     if: github.repository == 'Kubernetix-AI/deploy' && github.event_name == 'workflow_dispatch' && inputs.path
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       statuses: write # kx sets the "Kubernetix / e2e-<path>" commit status
-    # The app is shared, so one e2e run at a time. A running e2e is never
-    # cancelled, but GitHub keeps only one waiting: a newer one cancels it,
-    # and the E2E job starts it again. Kubernetix-AI/kx's e2e uses the same
-    # group name, but GitHub keeps groups per repository, so the two can
-    # still overlap.
+    # This repository's runs share the app, so one at a time. A running one
+    # is never cancelled, but GitHub keeps only one waiting: a newer one
+    # cancels it, and the E2E job starts it again. Kubernetix-AI/kx's e2e uses
+    # the same group name but its own app (groups are per repository).
     concurrency:
       group: kx-e2e-platform
       cancel-in-progress: false
@@ -171,7 +170,7 @@ jobs:
 
       # The Action leaves kx on the PATH. Neither path changes the app's
       # variables or replicas; a failed deploy leaves the version before it
-      # live. This says what the app is left with.
+      # live. This says what the app is left with, and when the token ends.
       - name: Show what the app is left with
         if: always()
         env:
@@ -181,6 +180,14 @@ jobs:
           if ! command -v kx >/dev/null; then
             echo "::notice::kx wasn't installed, so nothing was deployed."
             exit 0
+          fi
+          ends="$(kx whoami --json | jq -r '.orgs[0].expires_at // empty')" || ends=""
+          if [ -n "$ends" ]; then
+            days=$(( ($(date -u -d "$ends" +%s) - $(date -u +%s)) / 86400 ))
+            echo "KX_E2E_TOKEN expires on ${ends%%T*}, in $days days."
+            if [ "$days" -lt 14 ]; then
+              echo "::warning title=e2e token::KX_E2E_TOKEN expires on ${ends%%T*}, in $days days. A person must make a new one in the dashboard (Kubernetix-AI/kx docs/RELEASING.md, \"The e2e tokens\")."
+            fi
           fi
           status="$(kx status --app "$APP" --json)" || exit 1
           live="$(jq -r '.live_version // 0' <<<"$status")"
