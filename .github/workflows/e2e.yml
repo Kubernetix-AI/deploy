@@ -1,0 +1,192 @@
+# E2E: deploys the e2e app (vars.KX_E2E_APP in vars.KX_E2E_ORG) with this
+# Action on the real Kubernetix, with the secret KX_E2E_TOKEN, an API token
+# limited to that app, and checks the Action's outputs and the app's URL.
+#
+# Each of the two ways the Action deploys runs in a workflow run of its own:
+#   build  the Action builds a small Dockerfile in the workspace
+#   image  the Action deploys an image that's already pushed (image: input)
+# kx gives every deploy in one workflow run the same idempotency key (a
+# second one would only report the first), and never deploys from a
+# pull_request run. So a push to main, a pull request from this repository's
+# own branches (forks get no secrets) or a run by hand starts the "E2E" job,
+# which starts the build and image runs as workflow_dispatch runs of this
+# workflow on the same branch, one after the other, and waits for them
+# (scripts/e2e-dispatch.sh).
+#
+# Post-publish smoke, before moving the major tag (docs/RELEASING.md): run it
+# by hand with action-ref set to the new release, for example v1.2.0. The runs
+# then deploy with that published release of the Action instead of this
+# commit's code.
+name: E2E
+run-name: >-
+  ${{ inputs.path && format('E2E {0} path ({1})', inputs.path, inputs.request)
+  || inputs.action-ref && format('Post-publish smoke of Kubernetix-AI/deploy@{0}', inputs.action-ref)
+  || '' }}
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      action-ref:
+        description: "Post-publish smoke: deploy with this published release of the Action, for example v1.2.0. Empty: this commit's code."
+        required: false
+        default: ""
+      path:
+        description: "Leave empty. Set by the E2E job for the runs it starts: build or image."
+        required: false
+        default: ""
+      request:
+        description: "Leave empty. Set by the E2E job to find the runs it starts."
+        required: false
+        default: ""
+
+permissions: {}
+
+env:
+  # The image the image path deploys: the one the e2e app was made with.
+  E2E_IMAGE: nginx/nginx-unprivileged:1.30-alpine
+
+jobs:
+  e2e:
+    name: E2E (build and image paths)
+    if: >-
+      github.repository == 'Kubernetix-AI/deploy' && !inputs.path &&
+      (github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: write # start the build and image runs
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the build path, then the image path
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+          SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          REQUEST: ${{ github.run_id }}.${{ github.run_attempt }}
+          ACTION_REF: ${{ inputs.action-ref }}
+        run: scripts/e2e-dispatch.sh
+
+  deploy:
+    name: Deploy with the Action (${{ inputs.path }} path)
+    if: github.repository == 'Kubernetix-AI/deploy' && github.event_name == 'workflow_dispatch' && inputs.path
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      statuses: write # kx sets the "Kubernetix / e2e-<path>" commit status
+    # The app is shared, so one e2e run at a time. A running e2e is never
+    # cancelled, but GitHub keeps only one waiting: a newer one cancels it,
+    # and the E2E job starts it again. Kubernetix-AI/kx's e2e uses the same
+    # group name, but GitHub keeps groups per repository, so the two can
+    # still overlap.
+    concurrency:
+      group: kx-e2e-platform
+      cancel-in-progress: false
+    env:
+      E2E_PATH: ${{ inputs.path }}
+      ACTION_REF: ${{ inputs.action-ref }}
+    steps:
+      - name: Check the inputs and the e2e settings
+        env:
+          HAS_TOKEN: ${{ secrets.KX_E2E_TOKEN != '' }}
+          APP: ${{ vars.KX_E2E_APP }}
+          ORG: ${{ vars.KX_E2E_ORG }}
+        run: |
+          case "$E2E_PATH" in build | image) ;; *) echo "::error::path must be build or image."; exit 1 ;; esac
+          if [ -n "$ACTION_REF" ] && ! [[ "$ACTION_REF" =~ ^(v[0-9]+(\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?)?|[0-9a-f]{40})$ ]]; then
+            echo "::error::action-ref must be a release tag like v1.2.0 (or v1), or a full commit SHA."
+            exit 1
+          fi
+          if [ "$HAS_TOKEN" != true ] || [ -z "$APP" ] || [ -z "$ORG" ]; then
+            echo "::error::The e2e needs the KX_E2E_TOKEN secret and the KX_E2E_APP and KX_E2E_ORG variables. See docs/RELEASING.md, \"The e2e gate\"."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the published Action
+        if: inputs.action-ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Kubernetix-AI/deploy
+          ref: ${{ inputs.action-ref }}
+          path: .e2e/published-action
+          persist-credentials: false
+
+      - name: Write a small site to build
+        if: inputs.path == 'build'
+        run: |
+          mkdir -p e2e-site
+          printf 'FROM %s\nCOPY index.html /usr/share/nginx/html/index.html\nEXPOSE 8080\n' "$E2E_IMAGE" >e2e-site/Dockerfile
+          printf '<!doctype html>\n<title>Action e2e</title>\n<p>kx deploy e2e %s</p>\n' "$GITHUB_RUN_ID" >e2e-site/index.html
+          if [ -n "$ACTION_REF" ]; then echo "Deploying with Kubernetix-AI/deploy@$ACTION_REF"; fi
+
+      - name: Deploy with this commit's Action
+        id: local
+        if: ${{ !inputs.action-ref }}
+        uses: ./
+        with:
+          token: ${{ secrets.KX_E2E_TOKEN }}
+          app: ${{ vars.KX_E2E_APP }}
+          path: ${{ inputs.path == 'build' && 'e2e-site' || '.' }}
+          image: ${{ inputs.path == 'image' && env.E2E_IMAGE || '' }}
+          environment: e2e-${{ inputs.path }}
+          timeout: 10m
+
+      - name: Deploy with the published Action
+        id: published
+        if: inputs.action-ref
+        uses: ./.e2e/published-action
+        with:
+          token: ${{ secrets.KX_E2E_TOKEN }}
+          app: ${{ vars.KX_E2E_APP }}
+          path: ${{ inputs.path == 'build' && 'e2e-site' || '.' }}
+          image: ${{ inputs.path == 'image' && env.E2E_IMAGE || '' }}
+          environment: e2e-${{ inputs.path }}
+          timeout: 10m
+
+      - name: Check the outputs and the app
+        env:
+          APP: ${{ vars.KX_E2E_APP }}
+          ORG: ${{ vars.KX_E2E_ORG }}
+          URL: ${{ steps.local.outputs.url || steps.published.outputs.url }}
+          DEPLOYMENT_ID: ${{ steps.local.outputs.deployment-id || steps.published.outputs.deployment-id }}
+          VERSION: ${{ steps.local.outputs.version || steps.published.outputs.version }}
+          IMAGE: ${{ steps.local.outputs.image || steps.published.outputs.image }}
+          WANT_IMAGE: ${{ env.E2E_IMAGE }}
+          WANT_TEXT: ${{ inputs.path == 'build' && format('kx deploy e2e {0}', github.run_id) || 'Welcome to nginx' }}
+        run: scripts/e2e-check.sh
+
+      # The Action leaves kx on the PATH. Neither path changes the app's
+      # variables or replicas; a failed deploy leaves the version before it
+      # live. This says what the app is left with.
+      - name: Show what the app is left with
+        if: always()
+        env:
+          KX_TOKEN: ${{ secrets.KX_E2E_TOKEN }}
+          APP: ${{ vars.KX_E2E_APP }}
+        run: |
+          if ! command -v kx >/dev/null; then
+            echo "::notice::kx wasn't installed, so nothing was deployed."
+            exit 0
+          fi
+          status="$(kx status --app "$APP" --json)" || exit 1
+          live="$(jq -r '.live_version // 0' <<<"$status")"
+          if [ "$live" -gt 0 ]; then
+            echo "$APP is live at v$live: $(jq -r '.url // "no URL"' <<<"$status")"
+          else
+            echo "::error::No version of $APP is live. Deploy it again from the dashboard, or re-run this workflow."
+            exit 1
+          fi

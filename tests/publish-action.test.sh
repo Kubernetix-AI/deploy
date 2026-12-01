@@ -82,10 +82,10 @@ else
   fail_test "--commit writes the checksums, pins the version and commits" "rc=$RC" "output: $OUT"
 fi
 if [ "$(git -C "$REPO" cat-file -t v9.9.9)" = tag ] && [ "$(git -C "$REPO" rev-parse 'v9.9.9^{commit}')" = "$head" ] &&
-  [ "$(git -C "$REPO" rev-parse 'v9^{commit}')" = "$head" ]; then
-  pass "--commit creates the annotated tag v9.9.9 and points v9 at it"
+  ! git -C "$REPO" rev-parse -q --verify refs/tags/v9 >/dev/null; then
+  pass "--commit creates the annotated tag v9.9.9 and leaves v9 alone"
 else
-  fail_test "--commit creates the annotated tag v9.9.9 and points v9 at it" "output: $OUT"
+  fail_test "--commit creates the annotated tag v9.9.9 and leaves v9 alone" "output: $OUT"
 fi
 if [ "$(git -C "$ORIGIN" rev-parse main)" = "$start" ] && [ -z "$(git -C "$ORIGIN" tag)" ]; then
   pass "--commit pushes nothing"
@@ -97,44 +97,125 @@ publish KX_RELEASE_DIR="$R999" -- --commit --skip-attestations 9.9.9
 refused "a published tag is never reused" "tag v9.9.9 already exists"
 
 echo "# --push to a local origin"
-git -C "$REPO" push --quiet --atomic origin HEAD:refs/heads/main refs/tags/v9.9.9 +refs/tags/v9
+git -C "$REPO" push --quiet --atomic origin HEAD:refs/heads/main refs/tags/v9.9.9
+# v9 points at v9.9.9, as --move-major would have left it.
+git -C "$REPO" tag -a v9 -m "v9" 'v9.9.9^{commit}'
+git -C "$REPO" push --quiet origin refs/tags/v9
+v9_before="$(git -C "$ORIGIN" rev-parse 'v9^{commit}')"
 R9910="$(make_release 9.9.10)"
 publish KX_RELEASE_DIR="$R9910" -- --push --skip-attestations 9.9.10
 head="$(git -C "$REPO" rev-parse HEAD)"
 if [ "$RC" -eq 0 ] && [ "$(git -C "$ORIGIN" rev-parse main)" = "$head" ] &&
-  [ "$(git -C "$ORIGIN" rev-parse 'v9.9.10^{commit}')" = "$head" ] && [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$head" ] &&
-  [ "$(git -C "$ORIGIN" rev-parse 'v9.9.9^{commit}')" != "$head" ]; then
-  pass "--push pushes main and v9.9.10 and moves v9 on origin"
+  [ "$(git -C "$ORIGIN" rev-parse 'v9.9.10^{commit}')" = "$head" ] && [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v9_before" ]; then
+  pass "--push pushes main and v9.9.10, and leaves v9 where it was"
 else
-  fail_test "--push pushes main and v9.9.10 and moves v9 on origin" "rc=$RC" "output: $OUT"
+  fail_test "--push pushes main and v9.9.10, and leaves v9 where it was" "rc=$RC" "output: $OUT"
+fi
+if contains "$OUT" "gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main -f action-ref=v9.9.10" &&
+  contains "$OUT" "scripts/publish-action.sh --move-major 9.9.10"; then
+  pass "--push says to run the post-publish smoke, then --move-major"
+else
+  fail_test "--push says to run the post-publish smoke, then --move-major" "output: $OUT"
 fi
 
 echo "# release candidates and older versions"
-v9_before="$(git -C "$ORIGIN" rev-parse 'v9^{commit}')"
 publish KX_RELEASE_DIR="$(make_release 9.10.0-rc.1)" -- --push --skip-attestations 9.10.0-rc.1
 if [ "$RC" -eq 0 ] && git -C "$ORIGIN" rev-parse -q --verify refs/tags/v9.10.0-rc.1 >/dev/null &&
-  [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v9_before" ]; then
-  pass "a release candidate gets its own tag and doesn't move v9"
+  [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v9_before" ] && ! contains "$OUT" "--move-major"; then
+  pass "a release candidate gets its own tag, and nothing says to move v9"
 else
-  fail_test "a release candidate gets its own tag and doesn't move v9" "rc=$RC" "output: $OUT"
+  fail_test "a release candidate gets its own tag, and nothing says to move v9" "rc=$RC" "output: $OUT"
 fi
 
 publish KX_RELEASE_DIR="$(make_release 9.8.0)" -- --push --skip-attestations 9.8.0
 if [ "$RC" -eq 0 ] && git -C "$ORIGIN" rev-parse -q --verify refs/tags/v9.8.0 >/dev/null &&
-  [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v9_before" ] && contains "$OUT" "v9 stays at v9.9.10"; then
-  pass "an older version never moves v9 backwards"
+  [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v9_before" ] && contains "$OUT" "v9 stays at v9.9.10" &&
+  ! contains "$OUT" "--move-major"; then
+  pass "an older version says v9 stays at the newer release"
 else
-  fail_test "an older version never moves v9 backwards" "rc=$RC" "output: $OUT"
+  fail_test "an older version says v9 stays at the newer release" "rc=$RC" "output: $OUT"
 fi
 
 publish KX_RELEASE_DIR="$R9910" -- --push --skip-attestations --action-version 9.9.11 9.9.10
 head="$(git -C "$REPO" rev-parse HEAD)"
 if [ "$RC" -eq 0 ] && contains "$OUT" "already committed and identical" &&
-  [ "$(git -C "$ORIGIN" rev-parse 'v9.9.11^{commit}')" = "$head" ] && [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$head" ]; then
+  [ "$(git -C "$ORIGIN" rev-parse 'v9.9.11^{commit}')" = "$head" ] && [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v9_before" ]; then
   pass "--action-version releases the Action again with an already pinned kx"
 else
   fail_test "--action-version releases the Action again with an already pinned kx" "rc=$RC" "output: $OUT"
 fi
+
+echo "# --move-major"
+SMOKEBIN="$TMP_ROOT/smokebin"
+mkdir -p "$SMOKEBIN"
+# A fake gh whose E2E runs are $FAKE_RUNS.
+cat >"$SMOKEBIN/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$FAKE_GH_LOG"
+case "$1 $2" in
+  "run list") printf '%s\n' "${FAKE_RUNS:-[]}" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod 0755 "$SMOKEBIN/gh"
+passed_smoke='[{"displayTitle":"Post-publish smoke of Kubernetix-AI/deploy@v9.9.11","conclusion":"success"}]'
+failed_smoke='[{"displayTitle":"Post-publish smoke of Kubernetix-AI/deploy@v9.9.11","conclusion":"failure"},{"displayTitle":"Post-publish smoke of Kubernetix-AI/deploy@v9.9.10","conclusion":"success"}]'
+v11="$(git -C "$ORIGIN" rev-parse 'v9.9.11^{commit}')"
+
+publish PATH="$SMOKEBIN:$PATH" FAKE_GH_LOG="$TMP_ROOT/smoke.log" FAKE_RUNS="$failed_smoke" -- --move-major --push 9.9.11
+if [ "$RC" -ne 0 ] && contains "$OUT" "no passing \"Post-publish smoke of Kubernetix-AI/deploy@v9.9.11\" run" &&
+  contains "$OUT" "gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main -f action-ref=v9.9.11" &&
+  [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v9_before" ]; then
+  pass "--move-major refuses without a passing post-publish smoke of that release"
+else
+  fail_test "--move-major refuses without a passing post-publish smoke of that release" "rc=$RC" "output: $OUT"
+fi
+if grep -qF -- "run list --repo Kubernetix-AI/deploy --workflow e2e.yml --event workflow_dispatch" "$TMP_ROOT/smoke.log"; then
+  pass "--move-major looks for the smoke among the E2E workflow's runs"
+else
+  fail_test "--move-major looks for the smoke among the E2E workflow's runs" "gh: $(cat "$TMP_ROOT/smoke.log")"
+fi
+
+publish PATH="$SMOKEBIN:$PATH" FAKE_GH_LOG="$TMP_ROOT/smoke.log" FAKE_RUNS="$passed_smoke" -- --move-major 9.9.11
+if [ "$RC" -eq 0 ] && contains "$OUT" "move v9 from" && contains "$OUT" "Dry run: nothing changed" &&
+  [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v9_before" ]; then
+  pass "--move-major without --push shows the move and changes nothing"
+else
+  fail_test "--move-major without --push shows the move and changes nothing" "rc=$RC" "output: $OUT"
+fi
+
+publish PATH="$SMOKEBIN:$PATH" FAKE_GH_LOG="$TMP_ROOT/smoke.log" FAKE_RUNS="$passed_smoke" -- --move-major --push 9.9.11
+if [ "$RC" -eq 0 ] && [ "$(git -C "$ORIGIN" rev-parse 'v9^{commit}')" = "$v11" ] &&
+  [ "$(git -C "$ORIGIN" cat-file -t v9)" = tag ] && contains "$(git -C "$ORIGIN" tag -l --format='%(contents)' v9)" "Kubernetix-AI/deploy 9.9.11 (kx 9.9.10)"; then
+  pass "--move-major --push moves v9 to the release on origin, as an annotated tag"
+else
+  fail_test "--move-major --push moves v9 to the release on origin, as an annotated tag" "rc=$RC" "output: $OUT"
+fi
+
+publish PATH="$SMOKEBIN:$PATH" FAKE_GH_LOG="$TMP_ROOT/smoke.log" FAKE_RUNS="$passed_smoke" -- --move-major --push 9.9.11
+if [ "$RC" -eq 0 ] && contains "$OUT" "v9 already points at v9.9.11"; then
+  pass "--move-major again changes nothing"
+else
+  fail_test "--move-major again changes nothing" "rc=$RC" "output: $OUT"
+fi
+
+publish PATH="$SMOKEBIN:$PATH" FAKE_GH_LOG="$TMP_ROOT/smoke.log" FAKE_RUNS='[{"displayTitle":"Post-publish smoke of Kubernetix-AI/deploy@v9.9.10","conclusion":"success"}]' -- --move-major --push 9.9.10
+refused "--move-major never moves v9 back to an older release" "v9.9.11 is newer than v9.9.10"
+publish PATH="$SMOKEBIN:$PATH" FAKE_GH_LOG="$TMP_ROOT/smoke.log" -- --move-major --push 9.10.0-rc.1
+refused "--move-major refuses a release candidate" "release candidates never move the major tag"
+publish PATH="$SMOKEBIN:$PATH" FAKE_GH_LOG="$TMP_ROOT/smoke.log" -- --move-major --push 9.9.99
+refused "--move-major refuses a release that isn't on origin" "origin has no annotated tag v9.9.99"
+git -C "$REPO" switch --quiet -c side
+git -C "$REPO" commit --quiet --allow-empty -m "not on main"
+git -C "$REPO" tag -a v9.9.50 -m "v9.9.50"
+git -C "$REPO" push --quiet origin refs/tags/v9.9.50
+git -C "$REPO" switch --quiet main
+publish PATH="$SMOKEBIN:$PATH" FAKE_GH_LOG="$TMP_ROOT/smoke.log" FAKE_RUNS='[{"displayTitle":"Post-publish smoke of Kubernetix-AI/deploy@v9.9.50","conclusion":"success"}]' -- --move-major --push 9.9.50
+refused "--move-major refuses a release that isn't on main" "which isn't on origin's main"
+git -C "$ORIGIN" tag -d v9.9.50 >/dev/null
+git -C "$REPO" tag -d v9.9.50 >/dev/null
+publish -- --move-major --commit 9.9.11
+refused "--move-major refuses --commit" "--move-major takes --push or nothing"
 
 echo "# bad release files"
 BAD="$(make_release 9.9.12)"

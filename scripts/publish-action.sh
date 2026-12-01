@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# publish-action.sh: release this Action with a new kx version.
+# publish-action.sh: release this Action with a new kx version, and later
+# move its major tag to the release.
 #
 # Usage: scripts/publish-action.sh [--commit | --push] [--action-version X.Y.Z]
 #                                  [--skip-attestations] <kx-version>
+#        scripts/publish-action.sh --move-major [--push] <action-version>
 #
 #  1. Downloads checksums.txt and the six archives of kx <kx-version> from
 #     https://github.com/Kubernetix-AI/kx/releases.
@@ -14,15 +16,22 @@
 #     dry run or a repository whose origin is a local folder (tests).
 #  4. Writes checksums/<kx-version>.txt and makes <kx-version> the default
 #     kx-version in action.yml and README.md, and commits that on main.
-#  5. Creates the annotated tag v<action-version> (default: the kx version)
-#     and moves the major tag (v1 for 1.x.y) to it, unless the version is a
-#     release candidate or older than the newest release with that major.
+#  5. Creates the annotated tag v<action-version> (default: the kx version).
+#     It never moves the major tag (v1 for 1.x.y): that waits until the
+#     post-publish smoke has passed for the new release (docs/RELEASING.md).
 #
 # Modes:
 #   (default)  dry run: steps 1-3, then shows what 4-5 would change;
 #              changes nothing
 #   --commit   also does steps 4-5 locally, without pushing
-#   --push     also pushes main and the tags to origin, in one atomic push
+#   --push     also pushes main and the tag to origin, in one atomic push
+#
+# --move-major <action-version> moves the major tag to the published release
+# v<action-version>, once the E2E workflow's post-publish smoke ("Post-publish
+# smoke of Kubernetix-AI/deploy@v<action-version>") has passed. It refuses a
+# release candidate, a release that isn't on origin's main, and one older
+# than the newest release with that major. Without --push it only shows what
+# it would do; with --push it moves the tag on origin.
 #
 # Run it from a clean main branch that is up to date with origin.
 # Tests only: KX_RELEASE_DIR=<folder> reads the release files from a local
@@ -61,10 +70,12 @@ mode=dry-run
 action_version=""
 skip_attestations=false
 kx_version=""
+move_major_only=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --commit) mode=commit ;;
     --push) mode=push ;;
+    --move-major) move_major_only=true ;;
     --action-version)
       [ $# -ge 2 ] || usage
       action_version="$2"
@@ -82,6 +93,67 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$kx_version" ] || usage
 
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$root"
+
+# move_major VERSION: --move-major (see the top of this file).
+move_major() {
+  local version="${1#v}" tag major commit remote_commit newest current kx smoke
+  tag="v$version"
+  [[ "$version" =~ $SEMVER ]] || fail "\"$version\" isn't an Action version (X.Y.Z)"
+  case "$version" in *-rc.*) fail "$tag is a release candidate; release candidates never move the major tag" ;; esac
+  [ "$mode" != commit ] || fail "--move-major takes --push or nothing, not --commit"
+  major="v${version%%.*}"
+  for tool in git gh jq; do
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
+  done
+
+  say "Checking $tag on origin"
+  remote_commit="$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)"
+  [ -n "$remote_commit" ] || fail "origin has no annotated tag $tag; publish it first: scripts/publish-action.sh --push"
+  git fetch --quiet origin main || fail "couldn't fetch main from origin"
+  git merge-base --is-ancestor "$remote_commit" "$(git rev-parse FETCH_HEAD)" 2>/dev/null ||
+    fail "$tag points at ${remote_commit:0:12}, which isn't on origin's main"
+  commit="$remote_commit"
+  newest="$(git ls-remote --tags origin "refs/tags/$major.*" | sed -n 's|.*refs/tags/||p' |
+    grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+  [ "$newest" = "$tag" ] || fail "$newest is newer than $tag; $major moves only to the newest release (to go back, see \"Moving the major tag\" in docs/RELEASING.md)"
+
+  say "Checking the post-publish smoke"
+  smoke="Post-publish smoke of Kubernetix-AI/deploy@$tag"
+  gh run list --repo "${DEPLOY_REPO:-Kubernetix-AI/deploy}" --workflow e2e.yml --event workflow_dispatch --limit 200 \
+    --json displayTitle,conclusion >"$work/runs.json" || fail "couldn't list the E2E workflow's runs with gh"
+  jq -e --arg t "$smoke" 'any(.[]; .displayTitle == $t and .conclusion == "success")' "$work/runs.json" >/dev/null ||
+    fail "no passing \"$smoke\" run. Run it and wait for it to pass: gh workflow run e2e.yml --repo ${DEPLOY_REPO:-Kubernetix-AI/deploy} --ref main -f action-ref=$tag"
+  echo "    \"$smoke\" passed"
+
+  current="$(git ls-remote origin "refs/tags/$major^{}" | cut -f1)"
+  if [ "$current" = "$commit" ]; then
+    echo "$major already points at $tag. Nothing to do."
+    return 0
+  fi
+  kx="$(git show "$commit:action.yml" | sed -n "s|^    default: \"\(.*\)\" $ACTION_MARKER\$|\1|p")"
+  say "Plan"
+  echo "    move $major from ${current:0:12} to $tag (${commit:0:12}, kx ${kx:-unknown})"
+  if [ "$mode" != push ]; then
+    echo
+    echo "Dry run: nothing changed. Run again with --move-major --push to move $major on origin."
+    return 0
+  fi
+  git tag -f -a "$major" -m "Kubernetix-AI/deploy $version (kx ${kx:-unknown})" "$commit" >/dev/null
+  git push --quiet origin "+refs/tags/$major"
+  say "Moved $major to $tag on origin"
+  echo "Done. Workflows on Kubernetix-AI/deploy@$major use $tag from their next run."
+}
+
+if $move_major_only; then
+  if [ -n "$action_version" ] || $skip_attestations; then usage; fi
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  move_major "$kx_version"
+  exit 0
+fi
+
 kx_version="${kx_version#v}"
 [[ "$kx_version" =~ $SEMVER ]] || fail "\"$kx_version\" isn't a kx release version (X.Y.Z or X.Y.Z-rc.N)"
 action_version="${action_version:-$kx_version}"
@@ -91,9 +163,6 @@ major="${action_version%%.*}"
 prerelease=false
 case "$action_version" in *-rc.*) prerelease=true ;; esac
 tag="v$action_version"
-
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-cd "$root"
 
 for tool in git curl jq sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
@@ -227,7 +296,7 @@ fi
 diff -u action.yml "$work/preview/action.yml" | sed 's/^/    /' || true
 diff -u README.md "$work/preview/README.md" | sed 's/^/    /' || true
 
-# The major tag moves only for the newest stable release of that major.
+# The major tag can later move only to the newest stable release of that major.
 move_major=false
 if ! $prerelease; then
   newest="$( (git tag -l "v$major.*"; echo "$tag") | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
@@ -241,8 +310,10 @@ fi
 say "Plan"
 echo "    commit \"chore(release): pin kx $kx_version\" on main (if anything changed)"
 echo "    tag $tag (annotated)"
-if $move_major; then echo "    move v$major to $tag"; fi
-if [ "$mode" = push ]; then echo "    push main, $tag$($move_major && echo " and v$major") to origin"; fi
+if [ "$mode" = push ]; then echo "    push main and $tag to origin"; fi
+if $move_major; then
+  echo "    v$major stays where it is until the post-publish smoke passes (then: --move-major)"
+fi
 
 if [ "$mode" = dry-run ]; then
   echo
@@ -267,16 +338,19 @@ fi
 git tag -a "$tag" -m "Kubernetix-AI/deploy $action_version (kx $kx_version)"
 say "Tagged $tag"
 refs=("HEAD:refs/heads/main" "refs/tags/$tag")
-if $move_major; then
-  git tag -f -a "v$major" -m "Kubernetix-AI/deploy $action_version (kx $kx_version)" "$tag^{commit}" >/dev/null
-  say "Moved v$major to $tag"
-  refs+=("+refs/tags/v$major")
-fi
 
 if [ "$mode" = push ]; then
   git push --atomic origin "${refs[@]}"
   say "Pushed ${refs[*]}"
-  echo "Done. Workflows can now use Kubernetix-AI/deploy@$tag$($move_major && echo " or @v$major")."
+  echo "Done. Workflows can now use Kubernetix-AI/deploy@$tag."
+  if $move_major; then
+    echo
+    echo "Next, before v$major moves (docs/RELEASING.md, \"Releasing\"):"
+    echo "  1. Wait for CI and E2E to pass on main: the push started them."
+    echo "  2. Run the post-publish smoke and wait for it to pass:"
+    echo "       gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main -f action-ref=$tag"
+    echo "  3. Move v$major: scripts/publish-action.sh --move-major $action_version, then with --push."
+  fi
 else
   echo
   if $test_mode; then
