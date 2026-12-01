@@ -33,15 +33,16 @@ requirement):
 The [E2E workflow](../.github/workflows/e2e.yml) deploys the app `kx-ci-e2e-action`
 (organization `e2e-gi42`; the variables `KX_E2E_APP` and `KX_E2E_ORG`) with this Action on the
 real Kubernetix, and checks the Action's outputs (`url`, `deployment-id`, `version`, `image`)
-and that the URL answers 200 with what was deployed. It runs on every push to `main`, on pull
-requests from this repository's own branches (not forks or Dependabot, which get no secrets),
-and by hand. The secret `KX_E2E_TOKEN` is an API token limited to that app; each run shows when
+and that the URL answers 200 with what was deployed. It runs on pull requests from this
+repository's own branches that aren't drafts (not forks or Dependabot, which get no secrets),
+and by hand, which every release does first ([Releasing](#releasing)). It doesn't run on pushes
+to `main`, to save deploys. The secret `KX_E2E_TOKEN` is an API token limited to that app; each run shows when
 it ends and warns from 14 days before. The kx repository's `docs/RELEASING.md`, "The e2e
 tokens", says how a person rotates it.
 
 The Action deploys two ways, and each needs a workflow run of its own: kx gives every deploy in
 one GitHub Actions run the same idempotency key (a second deploy only reports the first), and
-never deploys from a `pull_request` run. So the run started by the push or pull request (job
+never deploys from a `pull_request` run. So the run started by the pull request or by hand (job
 "E2E (build and image paths)") starts two `workflow_dispatch` runs of the same workflow on the
 same branch, one after the other, checks that they test the same commit, and passes only if
 both pass:
@@ -54,7 +55,8 @@ Neither changes the app's variables or replicas; each run ends by showing what's
 runs wait for each other in the concurrency group `kx-e2e-platform`. GitHub keeps one run
 waiting and cancels an older waiting one; the E2E job starts a cancelled run again. The kx
 repository's e2e deploys an app of its own, `kx-ci-e2e`, so the two never share one. Both
-count against `e2e-gi42`'s 50 deploys a day; an Action e2e deploys twice.
+count against `e2e-gi42`'s 50 deploys a day; an Action e2e deploys twice, and each run says how many are
+left.
 
 To run it by hand: `gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main`. With
 `-f action-ref=v1.2.0` it is the **post-publish smoke**: the two runs deploy with the published
@@ -66,13 +68,14 @@ Do this after the kx release is published and verified (see the kx repository's
 `docs/RELEASING.md`). The order matters: `v1` moves only after the new release has deployed
 for real, so workflows on `@v1` never get a release no e2e run has used.
 
-1. **E2E is green on `main`.** The E2E workflow must have passed on `main`'s newest commit,
-   the one you release from. After a Dependabot merge (which starts no workflows), run CI and
-   E2E by hand first:
+1. **E2E is green on `main`.** Run the E2E workflow on `main`'s newest commit, the one you
+   release from, and wait for it to pass (it doesn't run on pushes to `main` by itself). After a
+   Dependabot merge, which starts no workflows, run CI too:
 
    ```sh
-   gh workflow run ci.yml --repo Kubernetix-AI/deploy --ref main
    gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main
+   gh workflow run ci.yml --repo Kubernetix-AI/deploy --ref main     # after a Dependabot merge
+   gh run list --repo Kubernetix-AI/deploy --workflow e2e.yml --branch main --limit 3
    ```
 
 2. Start from a clean, up-to-date `main` in a clone of this repository, as a repository admin
@@ -110,9 +113,9 @@ for real, so workflows on `@v1` never get a release no e2e run has used.
    a clone whose `origin` is a local folder (the script's tests). With a real `origin`,
    `--commit` and `--push` always verify the release files and their provenance.
 
-5. **Wait for CI and E2E on the release commit.** The push to `main` started them. CI's
-   "Install every pinned kx" job downloads and verifies every pinned version, on x64 and ARM64;
-   E2E deploys with the release commit's code, so with kx 1.2.0. Both must pass:
+5. **Wait for CI on the release commit.** The push to `main` started it. Its "Install every
+   pinned kx" job downloads and verifies every pinned version, on x64 and ARM64, and must pass.
+   (E2E doesn't run again here: the next step deploys with the release itself.)
 
    ```sh
    gh run list --repo Kubernetix-AI/deploy --branch main --limit 6

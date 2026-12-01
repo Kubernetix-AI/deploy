@@ -346,7 +346,7 @@ if [ "$mode" = push ]; then
   if $move_major; then
     echo
     echo "Next, before v$major moves (docs/RELEASING.md, \"Releasing\"):"
-    echo "  1. Wait for CI and E2E to pass on main: the push started them."
+    echo "  1. Wait for CI to pass on main: the push started it."
     echo "  2. Run the post-publish smoke and wait for it to pass:"
     echo "       gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main -f action-ref=$tag"
     echo "  3. Move v$major: scripts/publish-action.sh --move-major $action_version, then with --push."

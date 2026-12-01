@@ -7,11 +7,13 @@
 #   image  the Action deploys an image that's already pushed (image: input)
 # kx gives every deploy in one workflow run the same idempotency key (a
 # second one would only report the first), and never deploys from a
-# pull_request run. So a push to main, a pull request from this repository's
-# own branches (forks get no secrets) or a run by hand starts the "E2E" job,
-# which starts the build and image runs as workflow_dispatch runs of this
-# workflow on the same branch, one after the other, and waits for them
-# (scripts/e2e-dispatch.sh).
+# pull_request run. So a pull request from this repository's own branches
+# (forks get no secrets) that isn't a draft, or a run by hand, starts the
+# "E2E" job, which starts the build and image runs as workflow_dispatch runs
+# of this workflow on the same branch, one after the other, and waits for
+# them (scripts/e2e-dispatch.sh). Not on pushes to main: a release runs it by
+# hand first (docs/RELEASING.md), and the organization allows 50 deploys a
+# day (each E2E makes 2).
 #
 # Post-publish smoke, before moving the major tag (docs/RELEASING.md): run it
 # by hand with action-ref set to the new release, for example v1.2.0. The runs
@@ -24,9 +26,8 @@ run-name: >-
   || '' }}
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
     inputs:
       action-ref:
@@ -54,7 +55,7 @@ jobs:
     if: >-
       github.repository == 'Kubernetix-AI/deploy' && !inputs.path &&
       (github.event_name != 'pull_request' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft &&
       github.event.pull_request.user.login != 'dependabot[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -191,6 +192,7 @@ jobs:
           fi
           status="$(kx status --app "$APP" --json)" || exit 1
           live="$(jq -r '.live_version // 0' <<<"$status")"
+          jq -r '.deploys_today | select(. != null and .limit > 0) | "Deploys left today in the organization: \(.limit - .used) of \(.limit) (this run made 1)."' <<<"$status"
           if [ "$live" -gt 0 ]; then
             echo "$APP is live at v$live: $(jq -r '.url // "no URL"' <<<"$status")"
           else
