@@ -253,6 +253,22 @@ printf '#!/bin/sh\nexit 0\n' >"$TMP_ROOT/fakebin-ok/gh"
 chmod 0755 "$TMP_ROOT/fakebin-ok/gh"
 
 echo "# guards"
+# The Action's repository input and version tags need kx 1.2.0.
+for old in 1.1.0 1.0.0 1.1.9-rc.2 0.9.9; do
+  publish KX_RELEASE_DIR="$(make_release "$old")" -- --skip-attestations "$old"
+  refused "kx $old is refused" "kx $old is older than 1.2.0, which the Action's repository input and version tags need"
+  publish KX_RELEASE_DIR="$(make_release "$old")" -- --commit --skip-attestations "$old"
+  refused "kx $old is refused with --commit too" "kx $old is older than 1.2.0"
+done
+for ok in 1.2.0 1.2.0-rc.1 1.10.0; do
+  publish KX_RELEASE_DIR="$(make_release "$ok")" -- --skip-attestations "$ok"
+  if [ "$RC" -eq 0 ] && contains "$OUT" "Dry run: nothing changed"; then
+    pass "kx $ok can be published (dry run)"
+  else
+    fail_test "kx $ok can be published (dry run)" "rc=$RC" "output: $OUT"
+  fi
+done
+
 for bad in latest 1.0 "1.0.0;id" "../1.0.0" "1.0.0-beta"; do
   publish KX_RELEASE_DIR="$R999" -- --skip-attestations "$bad"
   refused "refuses kx version $(printf '%q' "$bad")" "isn't a kx release version"

@@ -49,11 +49,13 @@ both pass:
 
 - **build**: the Action builds a small Dockerfile written into the workspace. When the Action's
   kx has them (1.2.0 or later), it pushes to the repository `<app>-repository` (the `repository`
-  input) and the commit carries a version tag, `v0.0.0-e2e.<request>`, made in the run's checkout
-  and never pushed. The `image` output must be in that repository, and the job "Check the version
-  tag" reads kx's Pushed line in the deploy job's log, which must name the image there under
-  `0.0.0-e2e.<request>` (the Action's outputs don't hold tags). With an older kx, a notice says
-  the build path checks neither;
+  input) and the commit carries a version tag, `v99999.0.0-e2e.<request>.<attempt>`, made in the
+  run's checkout and never pushed. Its major version outranks any release tag on the commit, which
+  the Action fetches from origin (the post-publish smoke runs on a release commit), and the run
+  attempt gives a re-run a tag of its own (kx never moves a version tag). The `image` output must
+  be in that repository, and the job "Check the version tag" reads kx's Pushed line in the deploy
+  job's log, which must name the image there under that version (the Action's outputs don't hold
+  tags). With an older kx, a notice says the build path checks neither;
 - **image**: the Action deploys an image that's already pushed (`image:`), the image the app
   was made with.
 
@@ -208,9 +210,11 @@ before anything is done to the kx release:
 1. **Move `v1` back** to the previous good release tag, as above. Workflows on `@v1` use it on
    their next run. Release tags stay where they are.
 2. **Then release a fix** as the next patch version. To go back to an older kx, publish it under
-   a new Action version: `scripts/publish-action.sh --push --action-version 1.2.1 1.1.0`. Its
+   a new Action version: `scripts/publish-action.sh --push --action-version 1.3.1 1.2.0`. Its
    checksums file is already committed and is reused as it is. As for any release, run its
-   post-publish smoke, then move `v1` to it with `scripts/publish-action.sh --move-major --push 1.2.1`.
+   post-publish smoke, then move `v1` to it with `scripts/publish-action.sh --move-major --push 1.3.1`.
+   The script refuses a kx older than 1.2.0, which the `repository` input and version tags need;
+   to go back further, leave `v1` on an older release of the Action (step 1).
 
 Never delete or move a `vX.Y.Z` tag.
 

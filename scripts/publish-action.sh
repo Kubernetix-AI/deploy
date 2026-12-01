@@ -33,6 +33,10 @@
 # than the newest release with that major. Without --push it only shows what
 # it would do; with --push it moves the tag on origin.
 #
+# It refuses a kx older than 1.2.0 (a 1.2.0 release candidate is fine): the
+# Action's repository input and version tags, which action.yml and the
+# README describe, need it.
+#
 # Run it from a clean main branch that is up to date with origin.
 # Tests only: KX_RELEASE_DIR=<folder> reads the release files from a local
 # folder instead of downloading them. Like --skip-attestations, it is
@@ -44,6 +48,8 @@ RELEASES="https://github.com/Kubernetix-AI/kx/releases/download"
 KX_REPO="Kubernetix-AI/kx"
 SIGNER="Kubernetix-AI/kx/.github/workflows/release.yml"
 SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
+# The oldest kx the Action can pin: its repository input and version tags need it.
+MIN_KX=1.2.0
 ARCHIVES=(
   kx_linux_amd64.tar.gz
   kx_linux_arm64.tar.gz
@@ -156,6 +162,10 @@ fi
 
 kx_version="${kx_version#v}"
 [[ "$kx_version" =~ $SEMVER ]] || fail "\"$kx_version\" isn't a kx release version (X.Y.Z or X.Y.Z-rc.N)"
+# Compared without a release candidate's -rc.N: 1.2.0-rc.1 has what 1.2.0 has.
+if [ "$(printf '%s\n' "$MIN_KX" "${kx_version%%-*}" | sort -V | head -n 1)" != "$MIN_KX" ]; then
+  fail "kx $kx_version is older than $MIN_KX, which the Action's repository input and version tags need; publish kx $MIN_KX or later (to go back to an older kx, move the major tag back instead: \"Rollback\" in docs/RELEASING.md)"
+fi
 action_version="${action_version:-$kx_version}"
 action_version="${action_version#v}"
 [[ "$action_version" =~ $SEMVER ]] || fail "\"$action_version\" isn't a version (X.Y.Z or X.Y.Z-rc.N)"

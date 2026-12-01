@@ -139,8 +139,9 @@ jobs:
           if [ -n "$ACTION_REF" ]; then echo "Deploying with Kubernetix-AI/deploy@$ACTION_REF"; fi
 
       # With a kx that has them, the build path pushes to another repository
-      # and tags the commit v0.0.0-e2e.<request> in this checkout (never
-      # pushed: the checkout keeps no credentials).
+      # and tags the commit v99999.0.0-e2e.<request>.<attempt> in this
+      # checkout (never pushed: the checkout keeps no credentials). It
+      # outranks a release's tag the Action fetches for the commit.
       - name: Choose the repository input and tag the commit
         id: setup
         if: inputs.path == 'build'

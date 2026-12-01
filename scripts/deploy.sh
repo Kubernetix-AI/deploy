@@ -109,7 +109,6 @@ if [ -n "${DEPLOY_REPOSITORY:-}" ]; then
   args+=("--repository=$DEPLOY_REPOSITORY")
 fi
 
-
 args+=("--environment=${DEPLOY_ENVIRONMENT:-production}")
 
 case "${DEPLOY_WAIT:-true}" in

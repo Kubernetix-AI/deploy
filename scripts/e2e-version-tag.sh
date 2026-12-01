@@ -3,11 +3,17 @@
 #
 #   setup  Run in the checkout, before the Action. When the Action's kx has
 #          the repository input and version tags (kx 1.2.0 or later), tags
-#          the checked-out commit v0.0.0-e2e.<request> (an annotated tag in
-#          this checkout only: it is never pushed) and writes the step
-#          outputs repository (<app>-repository, for the Action's repository
-#          input) and pushed (<org>/<repository>:<version>, the image kx must
-#          push). Otherwise writes no outputs and says why in a notice.
+#          the checked-out commit v99999.0.0-e2e.<request>.<attempt> (an
+#          annotated tag in this checkout only: it is never pushed) and
+#          writes the step outputs repository (<app>-repository, for the
+#          Action's repository input) and pushed (<org>/<repository>:<version>,
+#          the image kx must push). Otherwise writes no outputs and says why
+#          in a notice. kx gives the image the highest version among the
+#          commit's tags, and the Action fetches them from origin, so on a
+#          release commit (the post-publish smoke) the e2e tag must outrank
+#          the release's: setup fails when the commit has a version tag of
+#          99999 or higher, here or on origin. The run attempt makes a
+#          re-run's tag a new one (kx never moves a version tag).
 #   check  In a later job of the same run: reads the deploy job's log and
 #          passes when kx's Pushed line names PUSHED, so the Action gave kx
 #          the commit's version tag and the repository input, and kx put
@@ -17,8 +23,8 @@
 # Environment for setup:
 #   ACTION_DIR   the folder of the Action under test (its action.yml pins kx)
 #   APP, ORG     the e2e app and its organization
-#   REQUEST      the run's request ID from the E2E job (default: the run's
-#                ID and attempt)
+#   REQUEST      the run's request ID from the E2E job (default: the run's ID)
+#   GITHUB_RUN_ATTEMPT, GITHUB_RUN_ID  set by GitHub Actions
 # Environment for check:
 #   GH_TOKEN     a token that can read this run's jobs and logs (actions: read)
 #   REPO         owner/name of this repository
@@ -30,6 +36,10 @@ set -uo pipefail
 
 # The first kx with the repository input and version tags.
 NEEDS_KX=1.2.0
+# The e2e tag's major version: above any release's.
+E2E_MAJOR=99999
+# A git tag that names a version, as kx reads them.
+version_re='^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
 
 # semver_id: one identifier of a semantic version's pre-release.
 semver_id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
@@ -47,12 +57,13 @@ setup() {
     echo "::notice title=e2e::The Action pins kx $pinned, which has no repository input or version tags (kx $NEEDS_KX added them), so the build path checks neither."
     return 0
   fi
-  request="${REQUEST:-${GITHUB_RUN_ID:-}.${GITHUB_RUN_ATTEMPT:-}}"
+  request="${REQUEST:-${GITHUB_RUN_ID:-}}.${GITHUB_RUN_ATTEMPT:-1}"
   if ! [[ "$request" =~ ^$semver_id(\.$semver_id)*$ ]]; then
     echo "e2e-version-tag: the request \"$request\" can't be part of a version tag" >&2
     return 2
   fi
-  tag="v0.0.0-e2e.$request"
+  tag="v$E2E_MAJOR.0.0-e2e.$request"
+  outranking "$tag" || return 1
   repository="${APP:?}-repository"
   pushed="${ORG:?}/$repository:${tag#v}"
   if ! git -c user.name="Action e2e" -c user.email=action-e2e@example.invalid tag -a "$tag" -m "Action e2e $request"; then
@@ -64,6 +75,32 @@ setup() {
     echo "pushed=$pushed"
   } >>"${GITHUB_OUTPUT:?}"
   echo "The Action pins kx $pinned: the build path deploys with the repository input $repository, and the commit is tagged $tag (in this checkout only), so kx must push $pushed."
+}
+
+# outranking TAG: fail when the checked-out commit has a version tag, here
+# or on origin, that kx could pick over TAG (major version E2E_MAJOR or
+# higher). Without an answer from origin, the Action can't fetch its tags
+# either.
+outranking() {
+  local head listing remote sha ref name
+  head="$(git rev-parse HEAD)" || return 1
+  listing="$(git tag --list --points-at HEAD | sed 's|^|local refs/tags/|')"
+  if remote="$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags origin 2>/dev/null)"; then
+    listing+=$'\n'"$remote"
+  else
+    echo "e2e-version-tag: origin didn't list its tags; only this checkout's are checked"
+  fi
+  while read -r sha ref; do
+    [ "$sha" = local ] || [ "$sha" = "$head" ] || continue
+    name="${ref#refs/tags/}"
+    name="${name%^\{\}}"
+    if [[ "$name" =~ $version_re ]] && [ "${#BASH_REMATCH[1]}" -ge "${#E2E_MAJOR}" ] &&
+      { [ "${#BASH_REMATCH[1]}" -gt "${#E2E_MAJOR}" ] || [ "${BASH_REMATCH[1]}" -ge "$E2E_MAJOR" ]; }; then
+      echo "e2e-version-tag: $name on this commit outranks the e2e tag $1, so kx would push the image under it; delete $name (it isn't a release kx publishes) and run the e2e again" >&2
+      return 1
+    fi
+  done <<<"$listing"
+  return 0
 }
 
 check() {
