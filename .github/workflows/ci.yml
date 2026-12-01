@@ -57,6 +57,10 @@ jobs:
         run: tests/publish-action.test.sh
       - name: release-reminder.sh
         run: tests/release-reminder.test.sh
+      - name: e2e-dispatch.sh
+        run: tests/e2e-dispatch.test.sh
+      - name: e2e-check.sh
+        run: tests/e2e-check.test.sh
 
   pinned:
     name: Install every pinned kx (${{ matrix.runner }})

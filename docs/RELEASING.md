@@ -28,12 +28,57 @@ requirement):
 2. **Turn on private vulnerability reporting** (Settings → Code security → Private
    vulnerability reporting). `SECURITY.md` and the Action's error messages link to it.
 
+## The e2e gate
+
+The [E2E workflow](../.github/workflows/e2e.yml) deploys the app `kx-ci-e2e-action`
+(organization `e2e-gi42`; the variables `KX_E2E_APP` and `KX_E2E_ORG`) with this Action on the
+real Kubernetix, and checks the Action's outputs (`url`, `deployment-id`, `version`, `image`)
+and that the URL answers 200 with what was deployed. It runs on pull requests from this
+repository's own branches that aren't drafts (not forks or Dependabot, which get no secrets),
+and by hand, which every release does first ([Releasing](#releasing)). It doesn't run on pushes
+to `main`, to save deploys. The secret `KX_E2E_TOKEN` is an API token limited to that app; each run shows when
+it ends and warns from 14 days before. The kx repository's `docs/RELEASING.md`, "The e2e
+tokens", says how a person rotates it.
+
+The Action deploys two ways, and each needs a workflow run of its own: kx gives every deploy in
+one GitHub Actions run the same idempotency key (a second deploy only reports the first), and
+never deploys from a `pull_request` run. So the run started by the pull request or by hand (job
+"E2E (build and image paths)") starts two `workflow_dispatch` runs of the same workflow on the
+same branch, one after the other, checks that they test the same commit, and passes only if
+both pass:
+
+- **build**: the Action builds a small Dockerfile written into the workspace;
+- **image**: the Action deploys an image that's already pushed (`image:`), the image the app
+  was made with.
+
+Neither changes the app's variables or replicas; each run ends by showing what's live. The
+runs wait for each other in the concurrency group `kx-e2e-platform`. GitHub keeps one run
+waiting and cancels an older waiting one; the E2E job starts a cancelled run again. The kx
+repository's e2e deploys an app of its own, `kx-ci-e2e`, so the two never share one. Both
+count against `e2e-gi42`'s 50 deploys a day; an Action e2e deploys twice, and each run says how many are
+left.
+
+To run it by hand: `gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main`. With
+`-f action-ref=v1.2.0` it is the **post-publish smoke**: the two runs deploy with the published
+release `v1.2.0` of the Action, checked out from its tag, instead of the commit's own code.
+
 ## Releasing
 
 Do this after the kx release is published and verified (see the kx repository's
-`docs/RELEASING.md`).
+`docs/RELEASING.md`). The order matters: `v1` moves only after the new release has deployed
+for real, so workflows on `@v1` never get a release no e2e run has used.
 
-1. Start from a clean, up-to-date `main` in a clone of this repository, as a repository admin
+1. **E2E is green on `main`.** Run the E2E workflow on `main`'s newest commit, the one you
+   release from, and wait for it to pass (it doesn't run on pushes to `main` by itself). After a
+   Dependabot merge, which starts no workflows, run CI too:
+
+   ```sh
+   gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main
+   gh workflow run ci.yml --repo Kubernetix-AI/deploy --ref main     # after a Dependabot merge
+   gh run list --repo Kubernetix-AI/deploy --workflow e2e.yml --branch main --limit 3
+   ```
+
+2. Start from a clean, up-to-date `main` in a clone of this repository, as a repository admin
    (the push goes straight to `main`, which only admins may do) with two-factor authentication
    and `gh` signed in (it verifies the kx attestations):
 
@@ -41,20 +86,21 @@ Do this after the kx release is published and verified (see the kx repository's
    git switch main && git pull --ff-only
    ```
 
-2. **Dry run.** It downloads the kx release's `checksums.txt` and six archives, checks that
+3. **Dry run.** It downloads the kx release's `checksums.txt` and six archives, checks that
    `checksums.txt` lists exactly the six archives and that each matches, verifies every file's
    build provenance with `gh attestation verify` (built by
    `Kubernetix-AI/kx/.github/workflows/release.yml` from tag `v1.2.0`, on a GitHub-hosted
    runner), then shows the new `checksums/1.2.0.txt`, the change to the default `kx-version`
-   in `action.yml` and `README.md`, and the tags it would create or move. It changes nothing.
+   in `action.yml` and `README.md`, and the tag it would create. It changes nothing.
 
    ```sh
    scripts/publish-action.sh 1.2.0
    ```
 
-3. **Publish.** The same checks, then it writes `checksums/1.2.0.txt`, makes 1.2.0 the default,
-   commits "chore(release): pin kx 1.2.0" on `main`, creates the annotated tag `v1.2.0`, moves
-   `v1` to it, and pushes `main` and both tags in one atomic push:
+4. **Publish the exact version.** The same checks, then it writes `checksums/1.2.0.txt`, makes
+   1.2.0 the default, commits "chore(release): pin kx 1.2.0" on `main`, creates the annotated
+   tag `v1.2.0`, and pushes `main` and `v1.2.0` in one atomic push. It doesn't move `v1`:
+   workflows on `@v1` keep the previous release for now.
 
    ```sh
    scripts/publish-action.sh --push 1.2.0
@@ -67,17 +113,47 @@ Do this after the kx release is published and verified (see the kx repository's
    a clone whose `origin` is a local folder (the script's tests). With a real `origin`,
    `--commit` and `--push` always verify the release files and their provenance.
 
-4. **Check it.** CI's "Install every pinned kx" job downloads and verifies every pinned version,
-   on x64 and ARM64, on each push to `main`. Then run a workflow that uses
-   `Kubernetix-AI/deploy@v1` in a scratch repository and confirm the log says
-   "Installed kx 1.2.0".
-5. **Optional: GitHub Marketplace.** The script creates tags, not GitHub Releases. To list the
+5. **Wait for CI on the release commit.** The push to `main` started it. Its "Install every
+   pinned kx" job downloads and verifies every pinned version, on x64 and ARM64, and must pass.
+   (E2E doesn't run again here: the next step deploys with the release itself.)
+
+   ```sh
+   gh run list --repo Kubernetix-AI/deploy --branch main --limit 6
+   ```
+
+6. **Run the post-publish smoke against `v1.2.0`** and wait for it to pass. Its build and image
+   runs deploy with the Action checked out from the tag `v1.2.0`, the code that
+   `uses: Kubernetix-AI/deploy@v1.2.0` runs:
+
+   ```sh
+   gh workflow run e2e.yml --repo Kubernetix-AI/deploy --ref main -f action-ref=v1.2.0
+   gh run list --repo Kubernetix-AI/deploy --workflow e2e.yml --limit 3   # "Post-publish smoke of Kubernetix-AI/deploy@v1.2.0"
+   gh run watch <run ID> --repo Kubernetix-AI/deploy --exit-status
+   ```
+
+7. **Move `v1`**, only now. A dry run first, then `--push`, which moves `v1` to `v1.2.0` on
+   origin:
+
+   ```sh
+   scripts/publish-action.sh --move-major 1.2.0
+   scripts/publish-action.sh --move-major --push 1.2.0
+   ```
+
+   It refuses unless a "Post-publish smoke of Kubernetix-AI/deploy@v1.2.0" run has passed,
+   `v1.2.0` is on origin's `main`, and it is the newest stable `v1.x.y`. Workflows on `@v1` use
+   it from their next run. If the smoke fails, leave `v1` where it is: only workflows pinned to
+   `v1.2.0` itself use it. Fix the problem and release the next patch (see [Rollback](#rollback)).
+8. **Check it.** Run a workflow that uses `Kubernetix-AI/deploy@v1` in a scratch repository and
+   confirm the log says "Installed kx 1.2.0".
+9. **Optional: GitHub Marketplace.** The script creates tags, not GitHub Releases. To list the
    Action on the Marketplace, draft a release from the new tag on the repository's Releases
    page and tick "Publish this Action to the GitHub Marketplace".
 
 The script refuses to run from another branch or with uncommitted changes, refuses a tag that
-already exists, never rewrites a committed checksums file, and moves the major tag only when
-the new version is the newest stable release of that major.
+already exists, and never rewrites a committed checksums file. Publishing never moves the major
+tag; `--move-major` moves it forward, only to the newest stable release of that major and only
+after its post-publish smoke passed. (Until December 2026, `--push` moved `v1` in the same push
+as the release tag, before any workflow had run the release.)
 
 `checksums/` files are written only by this script. Never edit them by hand, and never commit
 a checksums file for a kx version that isn't released. The only other change ever made to
@@ -106,7 +182,8 @@ gh workflow run ci.yml --repo Kubernetix-AI/deploy --ref main
 
 ## Moving the major tag
 
-The script moves `vX` for you. To move it by hand (only for a rollback):
+`scripts/publish-action.sh --move-major` moves `vX` forward after the post-publish smoke
+(see [Releasing](#releasing)). To move it by hand (only for a rollback, which moves it back):
 
 ```sh
 git tag -f -a v1 -m "Kubernetix-AI/deploy 1.1.0 (rollback)" "v1.1.0^{commit}"
@@ -122,7 +199,8 @@ before anything is done to the kx release:
    their next run. Release tags stay where they are.
 2. **Then release a fix** as the next patch version. To go back to an older kx, publish it under
    a new Action version: `scripts/publish-action.sh --push --action-version 1.2.1 1.1.0`. Its
-   checksums file is already committed and is reused as it is.
+   checksums file is already committed and is reused as it is. As for any release, run its
+   post-publish smoke, then move `v1` to it with `scripts/publish-action.sh --move-major --push 1.2.1`.
 
 Never delete or move a `vX.Y.Z` tag.
 
@@ -137,7 +215,8 @@ with "kx X is no longer available from GitHub" and are told to use a newer relea
    `git rm checksums/1.2.3.txt`, committed as "chore(release): withdraw kx 1.2.3".
 3. Publish a new Action version from `main` with the current good kx, so `v1` moves to a release
    without the withdrawn file:
-   `scripts/publish-action.sh --push --action-version 1.2.5 1.2.2`.
+   `scripts/publish-action.sh --push --action-version 1.2.5 1.2.2`, then its post-publish smoke
+   and `scripts/publish-action.sh --move-major --push 1.2.5`.
 4. Only then remove the kx release's files (the kx repository's `docs/RELEASING.md`,
    "Rollback").
 
