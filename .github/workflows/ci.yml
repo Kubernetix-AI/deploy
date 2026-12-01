@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # To run CI on main by hand: a merge that GitHub Actions makes (Dependabot's
+  # auto-merge) doesn't start the push run. The release reminder says when.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -20,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.4"
           cache: false
@@ -54,6 +57,12 @@ jobs:
         run: tests/version-tags.test.sh
       - name: publish-action.sh
         run: tests/publish-action.test.sh
+      - name: release-reminder.sh
+        run: tests/release-reminder.test.sh
+      - name: e2e-dispatch.sh
+        run: tests/e2e-dispatch.test.sh
+      - name: e2e-check.sh
+        run: tests/e2e-check.test.sh
 
   pinned:
     name: Install every pinned kx (${{ matrix.runner }})
