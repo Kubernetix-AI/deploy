@@ -21,7 +21,7 @@
 #
 # Before kx builds, version-tags.sh fetches the commit's version tags from
 # origin that the checkout doesn't have, so kx can give the image the
-# version too (kx 1.1.0 and later; kx 1.0 has no version tags).
+# version too (kx 1.2.0 and later; kx 1.0 and 1.1 have no version tags).
 set -euo pipefail
 
 escape() {
@@ -100,8 +100,8 @@ kx_has() {
 # needs_flag FLAG INPUT: stop unless this kx has FLAG; say so instead of
 # kx's unknown-flag error.
 needs_flag() {
-  kx_has "$1" || fail "The $2 input needs kx 1.1.0 or later, and this job runs an older kx." \
-    "Use a release of Kubernetix-AI/deploy that pins kx 1.1.0 or later (or set kx-version to one), or remove the $2 input."
+  kx_has "$1" || fail "The $2 input needs kx 1.2.0 or later, and this job runs an older kx." \
+    "Use a release of Kubernetix-AI/deploy that pins kx 1.2.0 or later (or set kx-version to one), or remove the $2 input."
 }
 
 if [ -n "${DEPLOY_REPOSITORY:-}" ]; then

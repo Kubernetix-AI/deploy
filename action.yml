@@ -26,7 +26,7 @@ inputs:
     required: false
     default: ""
   repository:
-    description: The repository in your organization's registry to push the image to, registry.kubernetix.ai/<org>/<repository>, for example shop-frontend. By default, the repository in .kx.json, or the app's name. Needs kx 1.1.0 or later.
+    description: The repository in your organization's registry to push the image to, registry.kubernetix.ai/<org>/<repository>, for example shop-frontend. By default, the repository in .kx.json, or the app's name. Needs kx 1.2.0 or later.
     required: false
     default: ""
   environment:

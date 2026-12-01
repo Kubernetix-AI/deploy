@@ -18,7 +18,7 @@ cat >"$STUB" <<'EOF'
 #!/usr/bin/env bash
 # Stand-in kx: records its arguments (NUL-separated), the tokens it got and
 # the tags of the commit it would build. "deploy --help" prints STUB_HELP
-# (by default the --tag and --repository lines, as kx 1.1 has).
+# (by default the --tag and --repository lines, as kx 1.2 has).
 if [ "${1-}" = deploy ] && [ "${2-}" = --help ]; then
   printf '%s\n' "${STUB_HELP-      --tag tag                 also push the image under this tag
       --repository repository   the registry repository to push to}"
@@ -125,7 +125,7 @@ expect_args "image mode with a repository passes both, for kx to explain" \
   deploy --github "--image=$P_IMAGE" "--repository=shop-frontend" "--environment=production" "--timeout=18m"
 
 run_deploy '{"token": "kx_test", "repository": "shop-frontend"}' STUB_HELP="      --app app   the app"
-if [ "$RC" -ne 0 ] && [ "${#ARGS[@]}" -eq 0 ] && contains "$OUT" "The repository input needs kx 1.1.0 or later" &&
+if [ "$RC" -ne 0 ] && [ "${#ARGS[@]}" -eq 0 ] && contains "$OUT" "The repository input needs kx 1.2.0 or later" &&
   contains "$OUT" "%0A"; then
   pass "with a kx that has no --repository, the repository input stops with the two-line fix before deploying"
 else
