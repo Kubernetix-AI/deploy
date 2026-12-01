@@ -63,6 +63,8 @@ jobs:
         run: tests/e2e-dispatch.test.sh
       - name: e2e-check.sh
         run: tests/e2e-check.test.sh
+      - name: e2e-version-tag.sh
+        run: tests/e2e-version-tag.test.sh
 
   pinned:
     name: Install every pinned kx (${{ matrix.runner }})

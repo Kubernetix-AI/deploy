@@ -3,7 +3,10 @@
 # limited to that app, and checks the Action's outputs and the app's URL.
 #
 # Each of the two ways the Action deploys runs in a workflow run of its own:
-#   build  the Action builds a small Dockerfile in the workspace
+#   build  the Action builds a small Dockerfile in the workspace; when its kx
+#          has them (1.2.0 or later), with the repository input and a
+#          version tag on the commit, which the "Check the version tag" job
+#          then finds in kx's Pushed line
 #   image  the Action deploys an image that's already pushed (image: input)
 # kx gives every deploy in one workflow run the same idempotency key (a
 # second one would only report the first), and never deploys from a
@@ -95,6 +98,8 @@ jobs:
     env:
       E2E_PATH: ${{ inputs.path }}
       ACTION_REF: ${{ inputs.action-ref }}
+    outputs:
+      pushed: ${{ steps.setup.outputs.pushed }}
     steps:
       - name: Check the inputs and the e2e settings
         env:
@@ -133,6 +138,19 @@ jobs:
           printf '<!doctype html>\n<title>Action e2e</title>\n<p>kx deploy e2e %s</p>\n' "$GITHUB_RUN_ID" >e2e-site/index.html
           if [ -n "$ACTION_REF" ]; then echo "Deploying with Kubernetix-AI/deploy@$ACTION_REF"; fi
 
+      # With a kx that has them, the build path pushes to another repository
+      # and tags the commit v0.0.0-e2e.<request> in this checkout (never
+      # pushed: the checkout keeps no credentials).
+      - name: Choose the repository input and tag the commit
+        id: setup
+        if: inputs.path == 'build'
+        env:
+          ACTION_DIR: ${{ inputs.action-ref && '.e2e/published-action' || '.' }}
+          APP: ${{ vars.KX_E2E_APP }}
+          ORG: ${{ vars.KX_E2E_ORG }}
+          REQUEST: ${{ inputs.request }}
+        run: scripts/e2e-version-tag.sh setup
+
       - name: Deploy with this commit's Action
         id: local
         if: ${{ !inputs.action-ref }}
@@ -142,6 +160,7 @@ jobs:
           app: ${{ vars.KX_E2E_APP }}
           path: ${{ inputs.path == 'build' && 'e2e-site' || '.' }}
           image: ${{ inputs.path == 'image' && env.E2E_IMAGE || '' }}
+          repository: ${{ steps.setup.outputs.repository }}
           environment: e2e-${{ inputs.path }}
           timeout: 10m
 
@@ -154,6 +173,7 @@ jobs:
           app: ${{ vars.KX_E2E_APP }}
           path: ${{ inputs.path == 'build' && 'e2e-site' || '.' }}
           image: ${{ inputs.path == 'image' && env.E2E_IMAGE || '' }}
+          repository: ${{ steps.setup.outputs.repository }}
           environment: e2e-${{ inputs.path }}
           timeout: 10m
 
@@ -166,6 +186,7 @@ jobs:
           VERSION: ${{ steps.local.outputs.version || steps.published.outputs.version }}
           IMAGE: ${{ steps.local.outputs.image || steps.published.outputs.image }}
           WANT_IMAGE: ${{ env.E2E_IMAGE }}
+          REPOSITORY: ${{ steps.setup.outputs.repository }}
           WANT_TEXT: ${{ inputs.path == 'build' && format('kx deploy e2e {0}', github.run_id) || 'Welcome to nginx' }}
         run: scripts/e2e-check.sh
 
@@ -199,3 +220,28 @@ jobs:
             echo "::error::No version of $APP is live. Deploy it again from the dashboard, or re-run this workflow."
             exit 1
           fi
+
+  # The build path with the repository input and a version tag: kx's Pushed
+  # line in the deploy job's log must name the image in that repository
+  # under the commit's version tag. (The Action's outputs don't hold tags.)
+  version-tag:
+    name: Check the version tag
+    needs: deploy
+    if: needs.deploy.outputs.pushed != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # the deploy job's log
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: kx pushed the image under the commit's version tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          PUSHED: ${{ needs.deploy.outputs.pushed }}
+        run: scripts/e2e-version-tag.sh check

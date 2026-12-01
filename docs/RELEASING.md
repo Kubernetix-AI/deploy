@@ -47,7 +47,13 @@ never deploys from a `pull_request` run. So the run started by the pull request 
 same branch, one after the other, checks that they test the same commit, and passes only if
 both pass:
 
-- **build**: the Action builds a small Dockerfile written into the workspace;
+- **build**: the Action builds a small Dockerfile written into the workspace. When the Action's
+  kx has them (1.2.0 or later), it pushes to the repository `<app>-repository` (the `repository`
+  input) and the commit carries a version tag, `v0.0.0-e2e.<request>`, made in the run's checkout
+  and never pushed. The `image` output must be in that repository, and the job "Check the version
+  tag" reads kx's Pushed line in the deploy job's log, which must name the image there under
+  `0.0.0-e2e.<request>` (the Action's outputs don't hold tags). With an older kx, a notice says
+  the build path checks neither;
 - **image**: the Action deploys an image that's already pushed (`image:`), the image the app
   was made with.
 
