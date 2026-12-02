@@ -110,26 +110,37 @@ outranking() {
 }
 
 check() {
-  local job="${JOB:-Deploy with the Action}" tries="${E2E_LOG_TRIES:-6}" poll="${E2E_POLL_SECONDS:-10}"
-  local id="" log="" i line j pushed="" got="" words=()
+  local job="${JOB:-Deploy with the Action}" tries="${E2E_LOG_TRIES:-30}" poll="${E2E_POLL_SECONDS:-10}"
+  local id="" log="" err="" errfile i line j pushed="" got="" words=()
   if [ -z "${REPO:-}" ] || [ -z "${RUN_ID:-}" ]; then
     echo "e2e-version-tag: REPO and RUN_ID are needed" >&2
     return 2
   fi
+  errfile="$(mktemp)"
+  # A completed run's job logs can take a while to be served: try the job's
+  # log, then the run's log archive, for up to tries x poll seconds.
   for ((i = 1; i <= tries; i++)); do
     if [ -z "$id" ]; then
       id="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-        --jq ".jobs[] | select(.name == \"$job\") | .id" 2>/dev/null | head -n 1)"
+        --jq ".jobs[] | select(.name == \"$job\") | .id" 2>"$errfile" | head -n 1)"
+      [ -n "$id" ] || err="$(tail -n 1 "$errfile")"
     fi
-    # A completed run's logs can take a moment to appear.
-    if [ -n "$id" ] && log="$(gh api "repos/$REPO/actions/jobs/$id/logs" 2>/dev/null)" && [ -n "$log" ]; then
-      break
+    if [ -n "$id" ]; then
+      if log="$(gh api "repos/$REPO/actions/jobs/$id/logs" 2>"$errfile")" && [ -n "$log" ]; then
+        break
+      fi
+      err="$(tail -n 1 "$errfile")"
+      if log="$(gh run view "$RUN_ID" --repo "$REPO" --log --job "$id" 2>"$errfile")" && [ -n "$log" ]; then
+        break
+      fi
+      err="${err:+$err; }$(tail -n 1 "$errfile")"
     fi
     log=""
     [ "$i" -lt "$tries" ] && sleep "$poll"
   done
+  rm -f "$errfile"
   if [ -z "$log" ]; then
-    echo "FAIL version-tag: couldn't read the log of the job \"$job\" in run $RUN_ID"
+    echo "FAIL version-tag: couldn't read the log of the job \"$job\" in run $RUN_ID (last error: ${err:-none})"
     return 1
   fi
   # setup's marker: the image kx must push, or why there is nothing to check.

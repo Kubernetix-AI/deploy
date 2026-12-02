@@ -37,6 +37,11 @@ case "$1 $2" in
     jq -s '[.[] | {databaseId, displayTitle, headSha, url}] | reverse' "$S/runs" 2>/dev/null || echo '[]' ;;
   "run view")
     id="$3"
+    if [[ " $* " == *" --log "* ]]; then
+      [ "$FAKE_BUILD_LOG" != none ] || { echo "gh: log not found" >&2; exit 1; }
+      printf '%s\n' "$FAKE_BUILD_LOG"
+      exit 0
+    fi
     polls=$(($(cat "$S/polls-$id" 2>/dev/null || echo 0) + 1))
     echo "$polls" >"$S/polls-$id"
     if [ "$polls" -lt 2 ]; then

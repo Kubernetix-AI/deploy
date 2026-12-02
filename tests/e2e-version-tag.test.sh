@@ -157,6 +157,12 @@ mkdir -p "$FAKEBIN"
 # (counted in $TMP_ROOT/log-calls).
 cat >"$FAKEBIN/gh" <<'FAKE'
 #!/usr/bin/env bash
+if [ "$1 $2" = "run view" ]; then
+  # The run's log archive: $FAKE_RUNLOG, or none.
+  [ -n "${FAKE_RUNLOG-}" ] || { echo "gh: log not found" >&2; exit 1; }
+  printf '%s\n' "$FAKE_RUNLOG"
+  exit 0
+fi
 [ "$1" = api ] || { echo "fake gh: unexpected $*" >&2; exit 1; }
 filter=""
 [ "${3-}" = --jq ] && filter="$4"
@@ -196,6 +202,10 @@ expect "a log that isn't there yet is fetched again" [ "$RC" -eq 0 ]
 check_log FAKE_LOG_LATE=5
 expect "a log that never comes fails" contains "$OUT" "FAIL version-tag: couldn't read the log of the job \"Deploy with the Action\""
 expect "that failure exits 1" [ "$RC" -eq 1 ]
+expect "it shows gh's last error" contains "$OUT" "last error: gh: Not Found (HTTP 404); gh: log not found"
+check_log FAKE_LOG_LATE=5 FAKE_RUNLOG="Deploy with the Action"$'\t'"Run deploy.sh"$'\t'"$MARK"$'\n'"Deploy with the Action"$'\t'"Run deploy.sh"$'\t'"$PUSH"
+expect "the run's log archive is used when the job log isn't served" [ "$RC" -eq 0 ]
+expect "and checked the same way" contains "$OUT" "PASS version-tag: kx pushed registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2"
 check_log FAKE_LOG="$MARK"$'\n'"✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository  12s"
 expect "a Pushed line without the version tag fails" contains "$OUT" "FAIL version-tag: kx didn't push e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2; it pushed registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository"
 expect "that failure exits 1" [ "$RC" -eq 1 ]

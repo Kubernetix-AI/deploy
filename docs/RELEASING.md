@@ -56,8 +56,9 @@ both pass:
   be in that repository, and once the build run has completed, the E2E job reads kx's Pushed line
   in its deploy job's log, which must name the image there under that version (the Action's
   outputs don't hold tags, and GitHub serves a job's log only once its whole run has completed).
-  It fails when it can't read that log. With an older kx, a notice says the build path checks
-  neither, and the E2E job shows SKIP;
+  GitHub can take a while to serve a completed run's logs, so it tries the job's log and the run's
+  log archive for up to 5 minutes, and fails, with GitHub's last answer, when it can't read either.
+  With an older kx, a notice says the build path checks neither, and the E2E job shows SKIP;
 - **image**: the Action deploys an image that's already pushed (`image:`), the image the app
   was made with.
 
