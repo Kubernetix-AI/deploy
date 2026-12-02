@@ -64,6 +64,14 @@ check IMAGE=registry.kubernetix.ai/e2e-gi42/kx-ci-e2e:3f9c2a1b7d4e
 expect "a build-path image not by digest fails" contains "$OUT" "FAIL outputs: image is registry.kubernetix.ai/e2e-gi42/kx-ci-e2e:3f9c2a1b7d4e; want e2e-gi42/kx-ci-e2e@sha256:"
 check IMAGE="registry.kubernetix.ai/other/kx-ci-e2e@$DIGEST"
 expect "a build-path image of another org fails" contains "$OUT" "FAIL outputs: image is registry.kubernetix.ai/other/kx-ci-e2e@"
+# With the repository input, the build path's image is in that repository.
+REPO_IMAGE="registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-repository@$DIGEST"
+check REPOSITORY=kx-ci-e2e-repository IMAGE="$REPO_IMAGE"
+expect "an image in the repository input's repository passes" [ "$RC" -eq 0 ]
+check REPOSITORY=kx-ci-e2e-repository
+expect "with the repository input, an image in the app's repository fails" contains "$OUT" "FAIL outputs: image is $BUILT; want e2e-gi42/kx-ci-e2e-repository@sha256:<digest>"
+check REPOSITORY=kx-ci-e2e-repository IMAGE="registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-repository-x@$DIGEST"
+expect "a repository that only starts like the input fails" contains "$OUT" "FAIL outputs: image is registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-repository-x@"
 check FAKE_CODE=502
 expect "a page that doesn't answer 200 fails" contains "$OUT" "FAIL page: https://app.example.test answered 502"
 check FAKE_PAGE="an older page"

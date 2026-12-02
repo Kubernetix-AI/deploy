@@ -9,6 +9,8 @@
 #   URL, DEPLOYMENT_ID, VERSION, IMAGE
 #                  the Action's outputs
 #   WANT_IMAGE     the image the image path deployed
+#   REPOSITORY     optional: the repository input the build path was given
+#                  (by default the image goes to the app's repository)
 #   WANT_TEXT      text the page at URL must have
 # Prints PASS or FAIL for the outputs and for the page; exits 1 if either failed.
 set -uo pipefail
@@ -27,8 +29,9 @@ esac
 [ -n "${DEPLOYMENT_ID:-}" ] || bad+=("deployment-id is empty")
 [[ "${VERSION:-}" =~ ^v[1-9][0-9]*$ ]] || bad+=("version is \"${VERSION:-}\"; want v and a number, like v15")
 if [ "$E2E_PATH" = build ]; then
-  [[ "${IMAGE:-}" =~ /${ORG:-}/${APP:-}@sha256:[0-9a-f]{64}$ ]] ||
-    bad+=("image is ${IMAGE:-empty}; want ${ORG:-}/${APP:-}@sha256:<digest>, the image the Action built, by digest")
+  repo="${REPOSITORY:-${APP:-}}"
+  [[ "${IMAGE:-}" =~ /${ORG:-}/${repo}@sha256:[0-9a-f]{64}$ ]] ||
+    bad+=("image is ${IMAGE:-empty}; want ${ORG:-}/${repo}@sha256:<digest>, the image the Action built, by digest")
 elif [ "${IMAGE:-}" != "${WANT_IMAGE:-}" ]; then
   bad+=("image is ${IMAGE:-empty}; want ${WANT_IMAGE:-}, the image the Action was given")
 fi

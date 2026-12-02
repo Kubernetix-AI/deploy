@@ -47,7 +47,15 @@ never deploys from a `pull_request` run. So the run started by the pull request 
 same branch, one after the other, checks that they test the same commit, and passes only if
 both pass:
 
-- **build**: the Action builds a small Dockerfile written into the workspace;
+- **build**: the Action builds a small Dockerfile written into the workspace. When the Action's
+  kx has them (1.2.0 or later), it pushes to the repository `<app>-repository` (the `repository`
+  input) and the commit carries a version tag, `v99999.0.0-e2e.<request>.<attempt>`, made in the
+  run's checkout and never pushed. Its major version outranks any release tag on the commit, which
+  the Action fetches from origin (the post-publish smoke runs on a release commit), and the run
+  attempt gives a re-run a tag of its own (kx never moves a version tag). The `image` output must
+  be in that repository, and the job "Check the version tag" reads kx's Pushed line in the deploy
+  job's log, which must name the image there under that version (the Action's outputs don't hold
+  tags). With an older kx, a notice says the build path checks neither;
 - **image**: the Action deploys an image that's already pushed (`image:`), the image the app
   was made with.
 
@@ -67,6 +75,10 @@ release `v1.2.0` of the Action, checked out from its tag, instead of the commit'
 Do this after the kx release is published and verified (see the kx repository's
 `docs/RELEASING.md`). The order matters: `v1` moves only after the new release has deployed
 for real, so workflows on `@v1` never get a release no e2e run has used.
+
+The README describes the `repository` input and version tags, which need kx 1.2.0. Release the
+`main` that has them only together with a pin of kx 1.2.0 or later, so that `@v1` users never
+read about features their kx doesn't have.
 
 1. **E2E is green on `main`.** Run the E2E workflow on `main`'s newest commit, the one you
    release from, and wait for it to pass (it doesn't run on pushes to `main` by itself). After a
@@ -198,9 +210,11 @@ before anything is done to the kx release:
 1. **Move `v1` back** to the previous good release tag, as above. Workflows on `@v1` use it on
    their next run. Release tags stay where they are.
 2. **Then release a fix** as the next patch version. To go back to an older kx, publish it under
-   a new Action version: `scripts/publish-action.sh --push --action-version 1.2.1 1.1.0`. Its
+   a new Action version: `scripts/publish-action.sh --push --action-version 1.3.1 1.2.0`. Its
    checksums file is already committed and is reused as it is. As for any release, run its
-   post-publish smoke, then move `v1` to it with `scripts/publish-action.sh --move-major --push 1.2.1`.
+   post-publish smoke, then move `v1` to it with `scripts/publish-action.sh --move-major --push 1.3.1`.
+   The script refuses a kx older than 1.2.0, which the `repository` input and version tags need;
+   to go back further, leave `v1` on an older release of the Action (step 1).
 
 Never delete or move a `vX.Y.Z` tag.
 

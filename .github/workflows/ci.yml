@@ -53,6 +53,8 @@ jobs:
         run: tests/install-kx.test.sh
       - name: Inputs can't run commands
         run: tests/injection.test.sh
+      - name: version-tags.sh against local repositories
+        run: tests/version-tags.test.sh
       - name: publish-action.sh
         run: tests/publish-action.test.sh
       - name: release-reminder.sh
@@ -61,6 +63,8 @@ jobs:
         run: tests/e2e-dispatch.test.sh
       - name: e2e-check.sh
         run: tests/e2e-check.test.sh
+      - name: e2e-version-tag.sh
+        run: tests/e2e-version-tag.test.sh
 
   pinned:
     name: Install every pinned kx (${{ matrix.runner }})
