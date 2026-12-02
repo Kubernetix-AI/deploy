@@ -43,13 +43,14 @@ echo "# setup"
 setup "$(action_dir 1.2.0)"
 expect "kx 1.2.0: setup passes" [ "$RC" -eq 0 ]
 expect "kx 1.2.0: the repository input" contains "$OUTPUTS" "repository=kx-ci-e2e-action-repository"
-expect "kx 1.2.0: the image kx must push" contains "$OUTPUTS" "pushed=e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2"
+expect "kx 1.2.0: the image kx must push" contains "$OUT" "e2e-version-tag: expect-pushed e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2"
 expect "kx 1.2.0: the commit has the version tag" [ "$(git -C "$WS" tag --points-at HEAD)" = v99999.0.0-e2e.4676.1.build.1.2 ]
 expect "kx 1.2.0: the tag is annotated" [ "$(git -C "$WS" cat-file -t v99999.0.0-e2e.4676.1.build.1.2)" = tag ]
 expect "kx 1.2.0: says what it checks" contains "$OUT" "The Action pins kx 1.2.0"
+expect "kx 1.2.0: only the repository is a step output" [ "$OUTPUTS" = repository=kx-ci-e2e-action-repository ]
 
 setup "$(action_dir 1.10.3)"
-expect "kx 1.10.3 counts as newer than 1.2.0" contains "$OUTPUTS" "pushed=e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2"
+expect "kx 1.10.3 counts as newer than 1.2.0" contains "$OUT" "e2e-version-tag: expect-pushed e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2"
 setup "$(action_dir 1.2.0-rc.1)"
 expect "a 1.2.0 release candidate has the features" contains "$OUTPUTS" "repository=kx-ci-e2e-action-repository"
 
@@ -59,12 +60,13 @@ for old in 1.0.0 1.1.0 1.1.0-rc.1; do
   expect "kx $old: no outputs" [ -z "$OUTPUTS" ]
   expect "kx $old: no tag" [ -z "$(git -C "$WS" tag)" ]
   expect "kx $old: a notice says why" contains "$OUT" "::notice title=e2e::The Action pins kx $old, which has no repository input or version tags (kx 1.2.0 added them), so the build path checks neither."
+  expect "kx $old: the marker the E2E job reads" contains "$OUT" "e2e-version-tag: no-version-tag-check (the Action pins kx $old)"
 done
 
 setup "$(action_dir 1.2.0)" REQUEST=
-expect "without a request, the run's ID and attempt" contains "$OUTPUTS" "pushed=e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.99.2"
+expect "without a request, the run's ID and attempt" contains "$OUT" "e2e-version-tag: expect-pushed e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.99.2"
 setup "$(action_dir 1.2.0)" GITHUB_RUN_ATTEMPT=3
-expect "a re-run of the build run gets a tag of its own" contains "$OUTPUTS" "pushed=e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.3"
+expect "a re-run of the build run gets a tag of its own" contains "$OUT" "e2e-version-tag: expect-pushed e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.3"
 expect "a workspace without origin still sets up" [ "$RC" -eq 0 ]
 for bad in "1.01.build" "a b" "x;y" "1..2" "x_y"; do
   setup "$(action_dir 1.2.0)" REQUEST="$bad"
@@ -174,13 +176,14 @@ esac
 FAKE
 chmod 0755 "$FAKEBIN/gh"
 
-GOOD="2026-12-02T10:00:00.0000000Z ✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2  12s"
+MARK="2026-12-02T09:59:00.0000000Z e2e-version-tag: expect-pushed e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2"
+PUSH="2026-12-02T10:00:00.0000000Z ✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2  12s"
+GOOD="$MARK"$'\n'"$PUSH"
 # check_log [VAR=VALUE...]: run "check" against the fake gh.
 check_log() {
   rm -f "$TMP_ROOT/log-calls"
   OUT="$(env PATH="$FAKEBIN:$PATH" CALLS="$TMP_ROOT/log-calls" E2E_POLL_SECONDS=0 E2E_LOG_TRIES=3 \
-    GH_TOKEN=x REPO=acme/deploy RUN_ID=77 PUSHED=e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2 \
-    FAKE_LOG="$GOOD" "$@" bash "$SCRIPT" check 2>&1)"
+    GH_TOKEN=x REPO=acme/deploy RUN_ID=77 FAKE_LOG="$GOOD" "$@" bash "$SCRIPT" check 2>&1)"
   RC=$?
   OUTPUTS=""
 }
@@ -192,21 +195,32 @@ check_log FAKE_LOG_LATE=2
 expect "a log that isn't there yet is fetched again" [ "$RC" -eq 0 ]
 check_log FAKE_LOG_LATE=5
 expect "a log that never comes fails" contains "$OUT" "FAIL version-tag: couldn't read the log of the job \"Deploy with the Action\""
-check_log FAKE_LOG="✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository"
-expect "a Pushed line without the version tag fails" contains "$OUT" "FAIL version-tag: kx didn't push the image as e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2; its Pushed line: Pushed registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository"
 expect "that failure exits 1" [ "$RC" -eq 1 ]
-check_log FAKE_LOG="✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action:99999.0.0-e2e.4676.1.build.1.2"
+check_log FAKE_LOG="$MARK"$'\n'"✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository  12s"
+expect "a Pushed line without the version tag fails" contains "$OUT" "FAIL version-tag: kx didn't push e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2; it pushed registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository"
+expect "that failure exits 1" [ "$RC" -eq 1 ]
+# shellcheck disable=SC2016 # $1 is the inner shell's argument
+expect "only the word after Pushed is shown" bash -c '! case "$1" in *12s*) true ;; *) false ;; esac' _ "$OUT"
+check_log FAKE_LOG="$MARK"$'\n'"✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action:99999.0.0-e2e.4676.1.build.1.2"
 expect "the version tag in the app's repository fails" [ "$RC" -eq 1 ]
-check_log FAKE_LOG="✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.20"
+check_log FAKE_LOG="$MARK"$'\n'"✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.20"
 expect "another version tag that starts the same fails" [ "$RC" -eq 1 ]
-check_log FAKE_LOG="echo registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2"
-expect "the tag outside a Pushed line fails" contains "$OUT" "its Pushed line: none"
+check_log FAKE_LOG="$MARK"$'\n'"echo registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.4676.1.build.1.2"
+expect "the tag outside a Pushed line fails" contains "$OUT" "it pushed nothing"
+check_log FAKE_LOG="2026-12-02T09:59:00.0000000Z e2e-version-tag: no-version-tag-check (the Action pins kx 1.0.0)"$'\n'"$PUSH"
+expect "a run whose Action has no version tags is skipped" [ "$RC" -eq 0 ]
+expect "the skip says why" contains "$OUT" "SKIP version-tag: the Action pins kx 1.0.0"
+check_log FAKE_LOG="$PUSH"
+expect "a log with neither marker fails" contains "$OUT" "FAIL version-tag: the log of the job \"Deploy with the Action\" in run 77 doesn't say which image kx must push"
+expect "that failure exits 1" [ "$RC" -eq 1 ]
+check_log FAKE_LOG="e2e-version-tag: expect-pushed e2e-gi42/x:1.0.0;rm"$'\n'"$PUSH"
+expect "a marker that isn't an image name fails" contains "$OUT" "FAIL version-tag: the log of the job \"Deploy with the Action\" in run 77 doesn't say which image kx must push"
 check_log FAKE_JOB_ID=600
 expect "a deploy job whose log can't be read fails" contains "$OUT" "FAIL version-tag: couldn't read the log"
 check_log FAKE_JOB_NAME="Something else"
 expect "a run without the deploy job fails" contains "$OUT" "FAIL version-tag: couldn't read the log of the job \"Deploy with the Action\""
-check_log PUSHED=
-expect "an empty PUSHED is refused" [ "$RC" -eq 2 ]
+check_log RUN_ID=
+expect "an empty RUN_ID is refused" [ "$RC" -eq 2 ]
 
 echo "# usage"
 OUT="$(bash "$SCRIPT" other 2>&1)"

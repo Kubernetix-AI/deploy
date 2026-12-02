@@ -8,10 +8,14 @@
 # run. So this script starts each path as a workflow_dispatch run of
 # .github/workflows/e2e.yml on REF, finds it by its name, checks that it
 # tests SHA, and waits for it. A run that GitHub cancels (it keeps only one
-# run waiting for the shared app) is started again, up to 3 times.
+# run waiting for the shared app) is started again, up to 3 times. Once the
+# build path's run has completed, it checks the version tag in that run's
+# deploy job log (scripts/e2e-version-tag.sh check): GitHub serves a job's
+# log only after its whole run has completed, so the run can't check it.
 #
 # Environment:
-#   GH_TOKEN     a token that can start workflow runs (actions: write)
+#   GH_TOKEN     a token that can start workflow runs and read their logs
+#                (actions: write)
 #   REPO         owner/name of this repository
 #   REF          the branch or tag to run on
 #   SHA          the commit REF must be at
@@ -83,6 +87,10 @@ run_path() {
     done
     case "$conclusion" in
       success)
+        if [ "$path" = build ] && ! RUN_ID="$id" REPO="$REPO" bash "$(dirname "${BASH_SOURCE[0]}")/e2e-version-tag.sh" check; then
+          echo "FAIL $path path: the version tag check failed: $url"
+          return 1
+        fi
         echo "PASS $path path: $url"
         return 0
         ;;

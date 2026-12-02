@@ -9,7 +9,9 @@ FAKEBIN="$TMP_ROOT/fakebin"
 mkdir -p "$FAKEBIN"
 # The fake gh: "workflow run" starts a run whose conclusion is the next word
 # of $FAKE_OUTCOMES (success, failure, cancelled, or lost: never shows up);
-# "run list" and "run view" report runs. Every call goes to $FAKE_STATE/calls.
+# "run list" and "run view" report runs; "api" lists a run's one job, "Deploy
+# with the Action" (ID run*10), and answers its log with $FAKE_BUILD_LOG, or
+# 404 when that is "none". Every call goes to $FAKE_STATE/calls.
 cat >"$FAKEBIN/gh" <<'EOF'
 #!/usr/bin/env bash
 S="$FAKE_STATE"
@@ -42,12 +44,22 @@ case "$1 $2" in
     else
       jq -c --argjson id "$id" 'select(.databaseId == $id) | {status: "completed", conclusion, url}' "$S/runs"
     fi ;;
+  "api repos/Kubernetix-AI/deploy/actions/runs/"*)
+    id="${2#repos/Kubernetix-AI/deploy/actions/runs/}"
+    id="${id%%/*}"
+    printf '{"jobs":[{"id":%s,"name":"Deploy with the Action"}]}\n' "$((id * 10))" | jq -r "$4" ;;
+  "api repos/Kubernetix-AI/deploy/actions/jobs/"*)
+    [ "$FAKE_BUILD_LOG" != none ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    printf '%s\n' "$FAKE_BUILD_LOG" ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac
 EOF
 chmod 0755 "$FAKEBIN/gh"
 
 SHA_MAIN=0123456789abcdef0123456789abcdef01234567
+# The build run's deploy job log: the setup's marker and kx's Pushed line.
+PUSHED=e2e-gi42/kx-ci-e2e-action-repository:99999.0.0-e2e.777.1.build.1.1
+LOG_OK="e2e-version-tag: expect-pushed $PUSHED"$'\n'"✓ Pushed    registry.kubernetix.ai/$PUSHED  12s"
 
 # dispatch NAME OUTCOMES [VAR=VALUE...]: run the script; output in $OUT, exit code in $RC.
 dispatch() {
@@ -58,7 +70,8 @@ dispatch() {
   : >"$STATE/runs"
   OUT="$(env PATH="$FAKEBIN:$PATH" FAKE_STATE="$STATE" FAKE_OUTCOMES="$outcomes" GH_TOKEN=fake \
     REPO=Kubernetix-AI/deploy REF=ci/e2e-gates SHA="$SHA_MAIN" REQUEST=777.1 \
-    E2E_POLL_SECONDS=0 E2E_FIND_TRIES=3 E2E_WAIT_TRIES=5 "$@" bash "$REPO_ROOT/scripts/e2e-dispatch.sh" 2>&1)"
+    E2E_POLL_SECONDS=0 E2E_FIND_TRIES=3 E2E_WAIT_TRIES=5 E2E_LOG_TRIES=2 FAKE_BUILD_LOG="$LOG_OK" \
+    "$@" bash "$REPO_ROOT/scripts/e2e-dispatch.sh" 2>&1)"
   RC=$?
 }
 
@@ -78,6 +91,28 @@ expect "runs are started on the ref with the path and a request ID" \
 # shellcheck disable=SC2016 # $1 is the inner shell's argument
 expect "the image path starts only after the build path finished" \
   bash -c '[ "$(grep -n "path=image" "$1/calls" | cut -d: -f1)" -gt "$(grep -n "run view 101" "$1/calls" | tail -n 1 | cut -d: -f1)" ]' _ "$STATE"
+
+expect "the build run's version tag is checked once it has finished" contains "$OUT" "PASS version-tag: kx pushed registry.kubernetix.ai/$PUSHED"
+# shellcheck disable=SC2016 # $1 is the inner shell's argument
+expect "the build run's log is read after the run completed" \
+  bash -c '[ "$(grep -n "actions/jobs/1010/logs" "$1/calls" | head -n 1 | cut -d: -f1)" -gt "$(grep -n "run view 101" "$1/calls" | tail -n 1 | cut -d: -f1)" ]' _ "$STATE"
+# shellcheck disable=SC2016 # $1 is the inner shell's argument
+expect "only the build run's log is read" bash -c '! grep -q "actions/runs/102/jobs" "$1/calls"' _ "$STATE"
+
+echo "# the build run's version tag"
+dispatch tag-wrong "success success" FAKE_BUILD_LOG="e2e-version-tag: expect-pushed $PUSHED"$'\n'"✓ Pushed    registry.kubernetix.ai/e2e-gi42/kx-ci-e2e-action-repository  12s"
+expect "a build run that pushed without the version tag fails" [ "$RC" -eq 1 ]
+expect "it says why" contains "$OUT" "FAIL version-tag: kx didn't push $PUSHED"
+expect "and fails the build path" contains "$OUT" "FAIL build path: the version tag check failed: https://github.test/runs/101"
+expect "the image path still runs" contains "$OUT" "PASS image path"
+dispatch tag-nolog "success success" FAKE_BUILD_LOG=none
+expect "a build run whose log can't be read fails" [ "$RC" -eq 1 ]
+expect "it says so" contains "$OUT" "FAIL version-tag: couldn't read the log"
+dispatch tag-skip "success success" FAKE_BUILD_LOG="e2e-version-tag: no-version-tag-check (the Action pins kx 1.0.0)"
+expect "an Action without version tags is skipped" [ "$RC" -eq 0 ]
+expect "the skip is shown" contains "$OUT" "SKIP version-tag: the Action pins kx 1.0.0"
+dispatch tag-unmarked "success success" FAKE_BUILD_LOG="✓ Pushed    registry.kubernetix.ai/$PUSHED  12s"
+expect "a build run log without a marker fails" [ "$RC" -eq 1 ]
 
 echo "# a published release of the Action"
 dispatch smoke "success success" ACTION_REF=v1.2.0

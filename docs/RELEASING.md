@@ -53,9 +53,11 @@ both pass:
   run's checkout and never pushed. Its major version outranks any release tag on the commit, which
   the Action fetches from origin (the post-publish smoke runs on a release commit), and the run
   attempt gives a re-run a tag of its own (kx never moves a version tag). The `image` output must
-  be in that repository, and the job "Check the version tag" reads kx's Pushed line in the deploy
-  job's log, which must name the image there under that version (the Action's outputs don't hold
-  tags). With an older kx, a notice says the build path checks neither;
+  be in that repository, and once the build run has completed, the E2E job reads kx's Pushed line
+  in its deploy job's log, which must name the image there under that version (the Action's
+  outputs don't hold tags, and GitHub serves a job's log only once its whole run has completed).
+  It fails when it can't read that log. With an older kx, a notice says the build path checks
+  neither, and the E2E job shows SKIP;
 - **image**: the Action deploys an image that's already pushed (`image:`), the image the app
   was made with.
 
